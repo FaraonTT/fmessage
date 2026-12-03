@@ -1,172 +1,47 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package app.fmessage
 
-import android.content.Context
-import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
 
-data class Msg(val id: Long, val from: String, val to: String, val body: String)
+class Accent(val light: Long, val dark: Long, val cLight: Long, val cDark: Long)
 
-object Api {
-    const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
-    const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
-    private val http = OkHttpClient()
-    private lateinit var p: SharedPreferences
-    var token = ""
-    var refresh = ""
-    var uid = ""
-    var nick = ""
-    val nicks = mutableMapOf<String, String>()
+val accents = linkedMapOf(
+    "violet" to Accent(0xFF6750A4, 0xFFD0BCFF, 0xFFEADDFF, 0xFF4F378B),
+    "blue" to Accent(0xFF1565C0, 0xFFA8C8FF, 0xFFD3E4FF, 0xFF004A77),
+    "green" to Accent(0xFF2E7D32, 0xFF9FD89B, 0xFFBBF0B5, 0xFF1E5226),
+    "orange" to Accent(0xFFB26A00, 0xFFFFB870, 0xFFFFDDBA, 0xFF6A3C00),
+    "rose" to Accent(0xFFB0295F, 0xFFFFB0CC, 0xFFFFD9E3, 0xFF8E1047)
+)
 
-    fun init(c: Context) {
-        p = c.getSharedPreferences("s", 0)
-        token = p.getString("t", "")!!
-        refresh = p.getString("r", "")!!
-        uid = p.getString("u", "")!!
-        nick = p.getString("n", "")!!
-    }
-
-    private fun save() {
-        p.edit().putString("t", token).putString("r", refresh).putString("u", uid).putString("n", nick).apply()
-    }
-
-    fun logout() {
-        token = ""; refresh = ""; uid = ""; nick = ""; save()
-    }
-
-    private fun req(m: String, path: String, body: JSONObject?, auth: Boolean, extra: Map<String, String>): Pair<Int, String> {
-        val b = Request.Builder().url(URL + path).header("apikey", KEY)
-        if (auth && token.isNotEmpty()) b.header("Authorization", "Bearer $token")
-        extra.forEach { (k, v) -> b.header(k, v) }
-        b.method(m, if (m == "GET") null else (body?.toString() ?: "").toRequestBody("application/json".toMediaType()))
-        return http.newCall(b.build()).execute().use { it.code to (it.body?.string() ?: "") }
-    }
-
-    private fun call(m: String, path: String, body: JSONObject? = null, extra: Map<String, String> = emptyMap()): Pair<Int, String> {
-        var r = req(m, path, body, true, extra)
-        if (r.first == 401 && refresh.isNotEmpty() && doRefresh()) r = req(m, path, body, true, extra)
-        return r
-    }
-
-    private fun doRefresh(): Boolean {
-        val r = req("POST", "/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", refresh), false, emptyMap())
-        if (r.first !in 200..299) return false
-        val j = JSONObject(r.second)
-        token = j.getString("access_token"); refresh = j.getString("refresh_token"); save()
-        return true
-    }
-
-    private fun err(s: String): String = try {
-        val j = JSONObject(s)
-        j.optString("msg").ifEmpty { j.optString("error_description").ifEmpty { j.optString("message") } }
-    } catch (e: Exception) { s }
-
-    private fun session(r: Pair<Int, String>, n: String): String? {
-        if (r.first !in 200..299) {
-            val e = err(r.second)
-            return when {
-                e.contains("Database error") || e.contains("already") -> "Ник занят"
-                e.contains("Invalid login") -> "Неверный ник или пароль"
-                e.isEmpty() -> "Ошибка ${r.first}"
-                else -> e
-            }
-        }
-        val j = JSONObject(r.second)
-        if (!j.has("access_token")) return "В Supabase включено подтверждение почты: выключи Confirm email"
-        token = j.getString("access_token"); refresh = j.getString("refresh_token")
-        uid = j.getJSONObject("user").getString("id"); nick = n; save()
-        return null
-    }
-
-    suspend fun signUp(n: String, pw: String): String? = withContext(Dispatchers.IO) {
-        try {
-            val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw).put("data", JSONObject().put("nick", n))
-            session(req("POST", "/auth/v1/signup", body, false, emptyMap()), n)
-        } catch (e: Exception) { "Нет сети" }
-    }
-
-    suspend fun login(n: String, pw: String): String? = withContext(Dispatchers.IO) {
-        try {
-            val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw)
-            session(req("POST", "/auth/v1/token?grant_type=password", body, false, emptyMap()), n)
-        } catch (e: Exception) { "Нет сети" }
-    }
-
-    private fun parse(s: String): List<Msg> {
-        val a = JSONArray(s)
-        return List(a.length()) {
-            val o = a.getJSONObject(it)
-            Msg(o.getLong("id"), o.getString("sender"), o.getString("receiver"), o.getString("body"))
-        }
-    }
-
-    suspend fun findUser(n: String): String? = withContext(Dispatchers.IO) {
-        val a = JSONArray(call("GET", "/rest/v1/profiles?nick=eq.$n&select=id,nick").second)
-        if (a.length() == 0) null else a.getJSONObject(0).getString("id").also { nicks[it] = n }
-    }
-
-    suspend fun chats(): List<Pair<String, Msg>> = withContext(Dispatchers.IO) {
-        val sel = "select=id,sender,receiver,body"
-        val r = call("GET", "/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&$sel")
-        val last = LinkedHashMap<String, Msg>()
-        parse(r.second).forEach {
-            val peer = if (it.from == uid) it.to else it.from
-            if (peer !in last) last[peer] = it
-        }
-        val miss = last.keys.filter { it !in nicks }
-        if (miss.isNotEmpty()) {
-            val a = JSONArray(call("GET", "/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick").second)
-            for (i in 0 until a.length()) {
-                val o = a.getJSONObject(i); nicks[o.getString("id")] = o.getString("nick")
-            }
-        }
-        last.map { it.key to it.value }
-    }
-
-    suspend fun thread(peer: String): List<Msg> = withContext(Dispatchers.IO) {
-        val q = "or=(and(sender.eq.$uid,receiver.eq.$peer),and(sender.eq.$peer,receiver.eq.$uid))"
-        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=id,sender,receiver,body").second).reversed()
-    }
-
-    suspend fun send(peer: String, text: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val body = JSONObject().put("sender", uid).put("receiver", peer).put("body", text)
-            call("POST", "/rest/v1/messages", body, mapOf("Prefer" to "return=minimal")).first in 200..299
-        } catch (e: Exception) { false }
-    }
+enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
+    Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
+    Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person),
+    Settings("Настройки", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -181,11 +56,25 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun FTheme(content: @Composable () -> Unit) {
     val c = LocalContext.current
-    val dark = isSystemInDarkTheme()
+    val dark = when (Api.theme) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
     val cs = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+        Api.dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
+        else -> {
+            val a = accents[Api.accent] ?: accents.getValue("violet")
+            if (dark) darkColorScheme(
+                primary = Color(a.dark), onPrimary = Color(0xFF1C1B1F),
+                primaryContainer = Color(a.cDark), onPrimaryContainer = Color(0xFFF2F2F2),
+                secondaryContainer = Color(a.cDark), onSecondaryContainer = Color(0xFFF2F2F2)
+            ) else lightColorScheme(
+                primary = Color(a.light),
+                primaryContainer = Color(a.cLight), onPrimaryContainer = Color(0xFF1C1B1F),
+                secondaryContainer = Color(a.cLight), onSecondaryContainer = Color(0xFF1C1B1F)
+            )
+        }
     }
     MaterialTheme(colorScheme = cs, content = content)
 }
@@ -193,15 +82,65 @@ fun FTheme(content: @Composable () -> Unit) {
 @Composable
 fun App() {
     var logged by remember { mutableStateOf(Api.token.isNotEmpty()) }
+    var tab by remember { mutableStateOf(Tab.Chats) }
     var peer by remember { mutableStateOf<String?>(null) }
+    var page by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(logged) { if (logged) Api.registerDevice() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        val p = peer
-        when {
-            !logged -> AuthScreen { logged = true }
-            p == null -> ChatsScreen(onOpen = { peer = it }, onLogout = { Api.logout(); logged = false })
-            else -> {
-                BackHandler { peer = null }
-                ChatScreen(p) { peer = null }
+        if (!logged) {
+            AuthScreen { logged = true }
+        } else {
+            val p = peer
+            val pg = page
+            BackHandler(enabled = p != null || pg != null) { if (pg != null) page = null else peer = null }
+            val key = when {
+                p != null -> "chat:$p"
+                pg != null -> "page:$pg"
+                else -> "home"
+            }
+            AnimatedContent(
+                targetState = key,
+                transitionSpec = {
+                    (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith fadeOut(tween(140))
+                },
+                label = "root"
+            ) { k ->
+                when {
+                    k.startsWith("chat:") -> ChatScreen(k.removePrefix("chat:")) { peer = null }
+                    k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
+                    else -> Home(
+                        tab = tab, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
+                        onLogout = { Api.logout(); logged = false; tab = Tab.Chats }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Home(tab: Tab, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit, onLogout: () -> Unit) {
+    Scaffold(bottomBar = {
+        NavigationBar {
+            Tab.values().forEach { t ->
+                NavigationBarItem(
+                    selected = tab == t, onClick = { onTab(t) },
+                    icon = { Icon(if (tab == t) t.on else t.off, contentDescription = t.label) },
+                    label = { Text(t.label) }
+                )
+            }
+        }
+    }) { pad ->
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(120)) },
+            modifier = Modifier.padding(pad).consumeWindowInsets(pad),
+            label = "tabs"
+        ) { t ->
+            when (t) {
+                Tab.Chats -> ChatsScreen(onOpen)
+                Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
+                Tab.Settings -> SettingsScreen(onPage, onLogout)
             }
         }
     }
@@ -248,134 +187,5 @@ fun AuthScreen(onDone: () -> Unit) {
             enabled = !busy, modifier = Modifier.fillMaxWidth()
         ) { Text(if (reg) "Создать аккаунт" else "Войти") }
         TextButton(onClick = { reg = !reg; err = "" }) { Text(if (reg) "Уже есть аккаунт" else "Регистрация") }
-    }
-}
-
-@Composable
-fun Avatar(n: String) {
-    Box(
-        Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-        Alignment.Center
-    ) { Text(n.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimaryContainer) }
-}
-
-@Composable
-fun ChatsScreen(onOpen: (String) -> Unit, onLogout: () -> Unit) {
-    var list by remember { mutableStateOf<List<Pair<String, Msg>>>(emptyList()) }
-    var dlg by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            runCatching { list = Api.chats() }
-            delay(3000)
-        }
-    }
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text("fMessage") }, actions = { TextButton(onClick = onLogout) { Text("Выйти") } })
-        },
-        floatingActionButton = { ExtendedFloatingActionButton(onClick = { dlg = true }) { Text("Новый чат") } }
-    ) { pad ->
-        if (list.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) { Text("Пока нет чатов") }
-        } else {
-            LazyColumn(Modifier.padding(pad)) {
-                items(list, key = { it.first }) { (peer, m) ->
-                    val name = Api.nicks[peer] ?: "…"
-                    ListItem(
-                        headlineContent = { Text(name) },
-                        supportingContent = { Text(m.body, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingContent = { Avatar(name) },
-                        modifier = Modifier.clickable { onOpen(peer) }
-                    )
-                }
-            }
-        }
-    }
-    if (dlg) NewChatDialog(onDismiss = { dlg = false }, onOpen = { dlg = false; onOpen(it) })
-}
-
-@Composable
-fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
-    var n by remember { mutableStateOf("") }
-    var err by remember { mutableStateOf("") }
-    val sc = rememberCoroutineScope()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Новый чат") },
-        text = {
-            Column {
-                OutlinedTextField(n, { n = it.lowercase().trim() }, label = { Text("Ник собеседника") }, singleLine = true)
-                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                sc.launch {
-                    val id = runCatching { Api.findUser(n) }.getOrNull()
-                    when {
-                        id == null -> err = "Не найден"
-                        id == Api.uid -> err = "Это вы"
-                        else -> onOpen(id)
-                    }
-                }
-            }) { Text("Открыть") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    )
-}
-
-@Composable
-fun ChatScreen(peer: String, onBack: () -> Unit) {
-    var msgs by remember { mutableStateOf<List<Msg>>(emptyList()) }
-    var text by remember { mutableStateOf("") }
-    val st = rememberLazyListState()
-    val sc = rememberCoroutineScope()
-    suspend fun load() { runCatching { msgs = Api.thread(peer) } }
-    LaunchedEffect(Unit) {
-        while (true) {
-            load()
-            delay(2000)
-        }
-    }
-    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) st.scrollToItem(msgs.lastIndex) }
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = {
-            TopAppBar(
-                title = { Text(Api.nicks[peer] ?: "") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } }
-            )
-        }
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(), state = st,
-                contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(msgs, key = { it.id }) { m ->
-                    val me = m.from == Api.uid
-                    Box(Modifier.fillMaxWidth(), contentAlignment = if (me) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (me) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) { Text(m.body, Modifier.widthIn(max = 280.dp).padding(horizontal = 14.dp, vertical = 8.dp)) }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    text, { text = it }, Modifier.weight(1f),
-                    placeholder = { Text("Сообщение") }, maxLines = 4, shape = RoundedCornerShape(24.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = {
-                    val t = text.trim()
-                    if (t.isNotEmpty()) {
-                        text = ""
-                        sc.launch { Api.send(peer, t); load() }
-                    }
-                }) { Text("➤") }
-            }
-        }
     }
 }

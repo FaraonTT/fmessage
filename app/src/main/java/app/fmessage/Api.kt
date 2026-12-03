@@ -1,0 +1,220 @@
+package app.fmessage
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Msg(val id: Long, val from: String, val to: String, val body: String)
+
+class Profile(private val j: JSONObject) {
+    fun str(k: String): String? = if (j.isNull(k)) null else j.optString(k).ifEmpty { null }
+    fun long(k: String): Long? = if (j.isNull(k)) null else j.optLong(k)
+    val premium: Boolean get() = j.optBoolean("is_premium")
+    val stars: Int get() = j.optInt("stars")
+    val hours: JSONObject? get() = j.optJSONObject("work_hours")
+}
+
+object Api {
+    const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
+    const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
+    private val http = OkHttpClient()
+    private lateinit var p: SharedPreferences
+    var token = ""
+    var refresh = ""
+    var uid = ""
+    var nick = ""
+    var devId = ""
+    val nicks = mutableMapOf<String, String>()
+    var theme by mutableStateOf("system")
+    var dynamic by mutableStateOf(true)
+    var accent by mutableStateOf("violet")
+
+    fun init(c: Context) {
+        p = c.getSharedPreferences("s", 0)
+        token = p.getString("t", "")!!
+        refresh = p.getString("r", "")!!
+        uid = p.getString("u", "")!!
+        nick = p.getString("n", "")!!
+        devId = p.getString("dev", "")!!
+        theme = p.getString("theme", "system")!!
+        dynamic = p.getBoolean("dyn", true)
+        accent = p.getString("acc", "violet")!!
+    }
+
+    fun setLook(t: String = theme, d: Boolean = dynamic, a: String = accent) {
+        theme = t; dynamic = d; accent = a
+        p.edit().putString("theme", t).putBoolean("dyn", d).putString("acc", a).apply()
+    }
+
+    private fun save() {
+        p.edit().putString("t", token).putString("r", refresh).putString("u", uid).putString("n", nick).apply()
+    }
+
+    fun logout() {
+        token = ""; refresh = ""; uid = ""; nick = ""; devId = ""
+        save(); p.edit().remove("dev").apply()
+    }
+
+    private fun req(m: String, path: String, body: JSONObject?, auth: Boolean, extra: Map<String, String>): Pair<Int, String> {
+        val b = Request.Builder().url(URL + path).header("apikey", KEY)
+        if (auth && token.isNotEmpty()) b.header("Authorization", "Bearer $token")
+        extra.forEach { (k, v) -> b.header(k, v) }
+        b.method(m, if (m == "GET") null else (body?.toString() ?: "").toRequestBody("application/json".toMediaType()))
+        return http.newCall(b.build()).execute().use { it.code to (it.body?.string() ?: "") }
+    }
+
+    private fun call(m: String, path: String, body: JSONObject? = null, extra: Map<String, String> = emptyMap()): Pair<Int, String> {
+        var r = req(m, path, body, true, extra)
+        if (r.first == 401 && refresh.isNotEmpty() && doRefresh()) r = req(m, path, body, true, extra)
+        return r
+    }
+
+    private fun doRefresh(): Boolean {
+        val r = req("POST", "/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", refresh), false, emptyMap())
+        if (r.first !in 200..299) return false
+        val j = JSONObject(r.second)
+        token = j.getString("access_token"); refresh = j.getString("refresh_token"); save()
+        return true
+    }
+
+    private fun err(s: String): String = try {
+        val j = JSONObject(s)
+        j.optString("msg").ifEmpty { j.optString("error_description").ifEmpty { j.optString("message") } }
+    } catch (e: Exception) { s }
+
+    private fun session(r: Pair<Int, String>, n: String): String? {
+        if (r.first !in 200..299) {
+            val e = err(r.second)
+            return when {
+                e.contains("Database error") || e.contains("already") -> "Ник занят"
+                e.contains("Invalid login") -> "Неверный ник или пароль"
+                e.isEmpty() -> "Ошибка ${r.first}"
+                else -> e
+            }
+        }
+        val j = JSONObject(r.second)
+        if (!j.has("access_token")) return "В Supabase включено подтверждение почты: выключи Confirm email"
+        token = j.getString("access_token"); refresh = j.getString("refresh_token")
+        uid = j.getJSONObject("user").getString("id"); nick = n; save()
+        return null
+    }
+
+    suspend fun signUp(n: String, pw: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw).put("data", JSONObject().put("nick", n))
+            session(req("POST", "/auth/v1/signup", body, false, emptyMap()), n)
+        } catch (e: Exception) { "Нет сети" }
+    }
+
+    suspend fun login(n: String, pw: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw)
+            session(req("POST", "/auth/v1/token?grant_type=password", body, false, emptyMap()), n)
+        } catch (e: Exception) { "Нет сети" }
+    }
+
+    // ---- общий REST-доступ для экранов ----
+    suspend fun rest(m: String, path: String, body: JSONObject? = null, prefer: String? = null): Pair<Int, String> =
+        withContext(Dispatchers.IO) {
+            try {
+                call(m, "/rest/v1/$path", body, if (prefer != null) mapOf("Prefer" to prefer) else emptyMap())
+            } catch (e: Exception) { 0 to "" }
+        }
+
+    suspend fun rows(path: String): JSONArray = JSONArray(rest("GET", path).second)
+
+    /** null = успех, иначе текст ошибки (в том числе сообщения серверных проверок) */
+    fun problem(r: Pair<Int, String>): String? {
+        if (r.first in 200..299) return null
+        if (r.first == 0) return "Нет сети"
+        val j = runCatching { JSONObject(r.second) }.getOrNull()
+        val msg = j?.optString("message").orEmpty()
+        return when {
+            j?.optString("code") == "23505" -> "Уже занято"
+            j?.optString("code") == "42501" -> "Нет прав"
+            msg.isNotEmpty() -> msg
+            else -> "Ошибка ${r.first}"
+        }
+    }
+
+    suspend fun profile(): Profile? =
+        runCatching { Profile(rows("profile_view?id=eq.$uid&select=*").getJSONObject(0)) }.getOrNull()
+
+    suspend fun upload(name: String, bytes: ByteArray, mime: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val rq = Request.Builder().url("$URL/storage/v1/object/profile-media/$uid/$name")
+                .header("apikey", KEY).header("Authorization", "Bearer $token").header("x-upsert", "true")
+                .post(bytes.toRequestBody(mime.toMediaType())).build()
+            http.newCall(rq).execute().use {
+                if (it.isSuccessful) "$URL/storage/v1/object/public/profile-media/$uid/$name" else null
+            }
+        } catch (e: Exception) { null }
+    }
+
+    suspend fun registerDevice() {
+        runCatching {
+            if (devId.isNotEmpty()) {
+                rest("PATCH", "devices?id=eq.$devId", JSONObject().put("last_seen", java.time.Instant.now().toString()), "return=minimal")
+            } else {
+                val r = rest("POST", "devices", JSONObject().put("name", Build.MODEL).put("platform", "Android ${Build.VERSION.RELEASE}"), "return=representation")
+                val id = JSONArray(r.second).getJSONObject(0).getString("id")
+                devId = id; p.edit().putString("dev", id).apply()
+            }
+        }
+    }
+
+    // ---- чаты ----
+    private fun parse(s: String): List<Msg> {
+        val a = JSONArray(s)
+        return List(a.length()) {
+            val o = a.getJSONObject(it)
+            Msg(o.getLong("id"), o.getString("sender"), o.getString("receiver"), o.getString("body"))
+        }
+    }
+
+    suspend fun findUser(n: String): String? = withContext(Dispatchers.IO) {
+        val a = JSONArray(call("GET", "/rest/v1/profiles?nick=eq.$n&select=id,nick").second)
+        if (a.length() == 0) null else a.getJSONObject(0).getString("id").also { nicks[it] = n }
+    }
+
+    suspend fun chats(): List<Pair<String, Msg>> = withContext(Dispatchers.IO) {
+        val sel = "select=id,sender,receiver,body"
+        val r = call("GET", "/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&$sel")
+        val last = LinkedHashMap<String, Msg>()
+        parse(r.second).forEach {
+            val peer = if (it.from == uid) it.to else it.from
+            if (peer !in last) last[peer] = it
+        }
+        val miss = last.keys.filter { it !in nicks }
+        if (miss.isNotEmpty()) {
+            val a = JSONArray(call("GET", "/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick").second)
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i); nicks[o.getString("id")] = o.getString("nick")
+            }
+        }
+        last.map { it.key to it.value }
+    }
+
+    suspend fun thread(peer: String): List<Msg> = withContext(Dispatchers.IO) {
+        val q = "or=(and(sender.eq.$uid,receiver.eq.$peer),and(sender.eq.$peer,receiver.eq.$uid))"
+        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=id,sender,receiver,body").second).reversed()
+    }
+
+    suspend fun send(peer: String, text: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("sender", uid).put("receiver", peer).put("body", text)
+            call("POST", "/rest/v1/messages", body, mapOf("Prefer" to "return=minimal")).first in 200..299
+        } catch (e: Exception) { false }
+    }
+}

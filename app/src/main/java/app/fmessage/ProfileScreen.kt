@@ -1,0 +1,500 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.fmessage
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+val DAYS = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+
+fun hoursText(h: JSONObject?): String? {
+    val a = h?.optJSONArray("days") ?: return null
+    if (a.length() == 0) return null
+    val d = List(a.length()) { a.getInt(it) }.sorted().map { DAYS[(it - 1).coerceIn(0, 6)] }
+    return (if (d.size == 7) "Ежедневно" else d.joinToString(", ")) + " · " + h.optString("from") + "–" + h.optString("to")
+}
+
+fun dateText(iso: String?): String? = iso?.let {
+    runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd.MM.yyyy")) }.getOrDefault(it)
+}
+
+suspend fun uploadMedia(ctx: Context, uri: Uri, kind: String) {
+    val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
+    val bytes = withContext(Dispatchers.IO) {
+        runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+    }
+    if (bytes == null) { toast(ctx, "Не удалось прочитать файл"); return }
+    if (bytes.size > 10 * 1024 * 1024) { toast(ctx, "Файл больше 10 МБ"); return }
+    val ext = mime.substringAfter('/').replace("jpeg", "jpg").replace("mpeg", "mp3").replace("mp4", "m4a")
+    val url = Api.upload("$kind-${System.currentTimeMillis()}.$ext", bytes, mime)
+    if (url == null) { toast(ctx, "Не удалось загрузить файл"); return }
+    val col = when (kind) { "avatar" -> "avatar_url"; "banner" -> "banner_url"; else -> "music_url" }
+    Api.problem(Api.rest("PATCH", "profiles?id=eq.${Api.uid}", JSONObject().put(col, url), "return=minimal"))?.let { toast(ctx, it) }
+}
+
+@Composable
+fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
+    val ctx = LocalContext.current
+    val sc = rememberCoroutineScope()
+    var pr by remember { mutableStateOf<Profile?>(null) }
+    var ch by remember { mutableStateOf<JSONObject?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
+    var chooser by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf("avatar") }
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tick) {
+        val p = Api.profile()
+        if (p != null) pr = p else if (pr == null) failed = true
+        ch = p?.long("channel_id")?.let { id ->
+            runCatching { Api.rows("channels?id=eq.$id&select=*").getJSONObject(0) }.getOrNull()
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) sc.launch { uploadMedia(ctx, uri, kind); tick++ }
+    }
+    BackHandler(enabled = edit) { edit = false }
+    val p = pr
+    if (p == null) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) {
+            if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Не удалось загрузить профиль")
+                TextButton(onClick = { failed = false; tick++ }) { Text("Повторить") }
+            } else CircularProgressIndicator()
+        }
+        return
+    }
+    AnimatedContent(
+        targetState = edit,
+        transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
+        label = "profile"
+    ) { e ->
+        if (e) EditProfile(
+            p, ch, onClose = { edit = false }, onSaved = { tick++ },
+            pickMusic = { kind = "music"; picker.launch("audio/*") }, onPage = onPage
+        ) else ProfileView(p, ch, { chooser = true }, { edit = true }, onSettings, onPage)
+    }
+    if (chooser) AlertDialog(
+        onDismissRequest = { chooser = false }, title = { Text("Выбрать фото") },
+        text = {
+            Column {
+                listOf("avatar" to "Аватарка", "banner" to "Баннер").forEach { (k, l) ->
+                    ListItem(
+                        headlineContent = { Text(l) }, leadingContent = { IconBadge(Icons.Outlined.PhotoCamera) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { kind = k; chooser = false; picker.launch("image/*") }
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { chooser = false }) { Text("Отмена") } }
+    )
+}
+
+@Composable
+fun RowScope.ActionBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick, Modifier.weight(1f).height(68.dp), shape = RoundedCornerShape(20.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(icon, null, Modifier.size(22.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2)
+        }
+    }
+}
+
+@Composable
+fun InfoRow(
+    icon: ImageVector, label: String, value: String?, locked: Boolean = false,
+    badge: String? = null, onClick: (() -> Unit)? = null
+) {
+    ListItem(
+        overlineContent = { Text(label) },
+        headlineContent = {
+            Text(value ?: "Не указано", color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+        },
+        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
+        trailingContent = when {
+            locked -> ({
+                AssistChip(
+                    onClick = { onClick?.invoke() }, label = { Text("fPremium") },
+                    leadingIcon = { Icon(Icons.Filled.Lock, null, Modifier.size(16.dp)) }
+                )
+            })
+            badge != null -> ({ AssistChip(onClick = {}, label = { Text(badge) }) })
+            else -> null
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = if (onClick != null && locked) Modifier.clickable { onClick() } else Modifier
+    )
+}
+
+@Composable
+fun MusicRow(url: String, title: String, artist: String) {
+    var playing by remember { mutableStateOf(false) }
+    var prepared by remember(url) { mutableStateOf(false) }
+    val mp = remember(url) {
+        MediaPlayer().apply {
+            setAudioAttributes(AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            runCatching { setDataSource(url) }
+        }
+    }
+    DisposableEffect(url) { onDispose { runCatching { mp.release() } } }
+    ListItem(
+        headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(artist.ifEmpty { "Без исполнителя" }, maxLines = 1) },
+        leadingContent = { IconBadge(Icons.Outlined.MusicNote) },
+        trailingContent = {
+            FilledIconButton(onClick = {
+                runCatching {
+                    if (playing) { mp.pause(); playing = false }
+                    else if (prepared) { mp.start(); playing = true }
+                    else {
+                        mp.setOnPreparedListener { prepared = true; it.start(); playing = true }
+                        mp.setOnCompletionListener { playing = false }
+                        mp.setOnErrorListener { _, _, _ -> playing = false; true }
+                        mp.prepareAsync()
+                    }
+                }
+            }) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Пауза" else "Играть") }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+    )
+}
+
+@Composable
+fun ProfileView(
+    p: Profile, ch: JSONObject?, onChoose: () -> Unit, onEdit: () -> Unit,
+    onSettings: () -> Unit, onPage: (String) -> Unit
+) {
+    val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    val name = p.str("username") ?: p.str("nick") ?: "?"
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Box(Modifier.fillMaxWidth().height(172.dp)) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) {
+                val b = p.str("banner_url")
+                if (b != null) AsyncImage(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer))
+                    )
+                )
+            }
+            Box(
+                Modifier.align(Alignment.BottomStart).offset(x = 20.dp, y = 48.dp).size(100.dp)
+                    .border(4.dp, MaterialTheme.colorScheme.background, CircleShape).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                Alignment.Center
+            ) {
+                val a = p.str("avatar_url")
+                if (a != null) AsyncImage(a, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Text(name.take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        Spacer(Modifier.height(56.dp))
+        Appear {
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    if (p.premium) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Outlined.WorkspacePremium, "fPremium", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Text("@${p.str("nick")}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionBtn(Icons.Outlined.PhotoCamera, "Выбрать фото", onChoose)
+            ActionBtn(Icons.Outlined.Edit, "Изменить", onEdit)
+            ActionBtn(Icons.Outlined.Settings, "Настройки профиля", onSettings)
+        }
+        Appear {
+            Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp).fillMaxWidth()) {
+                val url = p.str("music_url")
+                if (url != null) MusicRow(url, p.str("music_title") ?: "Без названия", p.str("music_artist") ?: "")
+                else ListItem(
+                    headlineContent = { Text("Музыка не добавлена") },
+                    supportingContent = { Text("Добавьте трек через «Изменить»") },
+                    leadingContent = { IconBadge(Icons.Outlined.MusicNote) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                )
+            }
+        }
+        Appear {
+            Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
+                ListItem(
+                    headlineContent = { Text(ch?.optString("title") ?: "Канал не привязан") },
+                    supportingContent = { Text(if (ch != null) "@" + ch.optString("slug") else "Создайте канал в «Изменить»") },
+                    leadingContent = { IconBadge(Icons.Outlined.Campaign) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                )
+            }
+        }
+        Appear {
+            Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
+                val phone = p.str("phone")
+                InfoRow(Icons.Outlined.Phone, "Номер телефона", phone, badge = if (phone?.startsWith("+0") == true) "Коллекционный" else null)
+                InfoRow(Icons.Outlined.Cake, "День рождения", dateText(p.str("birthday")))
+                InfoRow(Icons.Outlined.Info, "О себе", p.str("about"))
+                InfoRow(Icons.Outlined.LocationOn, "Адрес", p.str("address"), locked = !p.premium, onClick = { onPage("premium") })
+                InfoRow(Icons.Outlined.Schedule, "Часы работы", hoursText(p.hours), locked = !p.premium, onClick = { onPage("premium") })
+            }
+        }
+    }
+}
+
+@Composable
+fun EditProfile(
+    p: Profile, ch: JSONObject?, onClose: () -> Unit, onSaved: () -> Unit,
+    pickMusic: () -> Unit, onPage: (String) -> Unit
+) {
+    val ctx = LocalContext.current
+    val sc = rememberCoroutineScope()
+    var username by remember { mutableStateOf(p.str("username") ?: "") }
+    var about by remember { mutableStateOf(p.str("about") ?: "") }
+    var phone by remember { mutableStateOf(p.str("phone") ?: "") }
+    var birthday by remember { mutableStateOf(p.str("birthday") ?: "") }
+    var address by remember { mutableStateOf(p.str("address") ?: "") }
+    var days by remember {
+        mutableStateOf(p.hours?.optJSONArray("days")?.let { a -> List(a.length()) { a.getInt(it) }.toSet() } ?: emptySet<Int>())
+    }
+    var from by remember { mutableStateOf(p.hours?.optString("from")?.ifEmpty { null } ?: "09:00") }
+    var to by remember { mutableStateOf(p.hours?.optString("to")?.ifEmpty { null } ?: "18:00") }
+    var mt by remember { mutableStateOf(p.str("music_title") ?: "") }
+    var ma by remember { mutableStateOf(p.str("music_artist") ?: "") }
+    var slug by remember { mutableStateOf("") }
+    var ctitle by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var dateDlg by remember { mutableStateOf(false) }
+    val tm = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
+    val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+
+    fun validate(): String? {
+        if (username.isNotEmpty() && !Regex("^[A-Za-z0-9_]{2,10}$").matches(username)) return "Имя пользователя: 2–10 символов (буквы, цифры, _)"
+        if (phone.isNotEmpty() && !Regex("^\\+[0-9]{5,15}$").matches(phone)) return "Номер в формате +79991234567"
+        if (p.premium && days.isNotEmpty() && !(tm.matches(from) && tm.matches(to))) return "Время в формате ЧЧ:ММ"
+        return null
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Изменить профиль") },
+            navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+        )
+    }) { pad ->
+        Column(
+            Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedTextField(
+                username, { username = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Имя пользователя (2–10 символов)") },
+                supportingText = { Text("Коллекционные имена — только у void_fworld") }
+            )
+            OutlinedTextField(
+                about, { about = it.take(300) }, Modifier.fillMaxWidth(), minLines = 3,
+                label = { Text("О себе") }, supportingText = { Text("${about.length}/300 · пустое поле удаляет описание") }
+            )
+            OutlinedTextField(
+                phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(16) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Номер телефона") },
+                supportingText = { Text(if (phone.startsWith("+0")) "Номера +0 коллекционные: только у void_fworld" else "Формат: +79991234567") }
+            )
+            Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                ListItem(
+                    overlineContent = { Text("День рождения") },
+                    headlineContent = { Text(dateText(birthday) ?: "Не выбрано") },
+                    leadingContent = { Icon(Icons.Outlined.Cake, null, tint = MaterialTheme.colorScheme.primary) },
+                    trailingContent = if (birthday.isNotEmpty()) ({ IconButton(onClick = { birthday = "" }) { Icon(Icons.Outlined.Close, "Сбросить") } }) else null,
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { dateDlg = true }
+                )
+            }
+
+            if (p.premium) {
+                OutlinedTextField(
+                    address, { address = it.take(200) }, Modifier.fillMaxWidth(),
+                    label = { Text("Адрес") }, leadingIcon = { Icon(Icons.Outlined.LocationOn, null) }
+                )
+                Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Часы работы", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DAYS.forEachIndexed { i, d ->
+                                val n = i + 1
+                                FilterChip(
+                                    selected = n in days, onClick = { days = if (n in days) days - n else days + n },
+                                    label = { Text(d) }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(from, { from = it.take(5) }, Modifier.weight(1f), singleLine = true, label = { Text("С") })
+                            OutlinedTextField(to, { to = it.take(5) }, Modifier.weight(1f), singleLine = true, label = { Text("До") })
+                        }
+                        Text("Без выбранных дней график удаляется", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            } else {
+                Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                    ListItem(
+                        headlineContent = { Text("Адрес и часы работы") },
+                        supportingContent = { Text("Доступно только с fPremium") },
+                        leadingContent = { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = { FilledTonalButton(onClick = { onPage("premium") }) { Text("fPremium") } },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                }
+            }
+
+            Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Музыка", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(mt, { mt = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Название композиции") })
+                    OutlinedTextField(ma, { ma = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Исполнитель") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = pickMusic) {
+                            Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                            Text(if (p.str("music_url") != null) "Заменить трек" else "Добавить трек")
+                        }
+                        if (p.str("music_url") != null) TextButton(onClick = {
+                            sc.launch {
+                                val b = JSONObject().put("music_url", JSONObject.NULL).put("music_title", JSONObject.NULL).put("music_artist", JSONObject.NULL)
+                                Api.problem(Api.rest("PATCH", "profiles?id=eq.${Api.uid}", b, "return=minimal"))?.let { toast(ctx, it) }
+                                mt = ""; ma = ""; onSaved()
+                            }
+                        }) { Text("Удалить") }
+                    }
+                }
+            }
+
+            Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Канал", style = MaterialTheme.typography.titleMedium)
+                    if (ch != null) {
+                        Text(ch.optString("title") + " · @" + ch.optString("slug"))
+                        OutlinedButton(onClick = {
+                            sc.launch {
+                                Api.problem(Api.rest("DELETE", "channels?owner_id=eq.${Api.uid}", null, "return=minimal"))?.let { toast(ctx, it) }
+                                onSaved()
+                            }
+                        }) { Text("Удалить канал") }
+                    } else {
+                        OutlinedTextField(
+                            slug, { slug = it.lowercase().filter { c -> (c.isLetterOrDigit() && c.code < 128) || c == '_' }.take(32) },
+                            Modifier.fillMaxWidth(), singleLine = true, label = { Text("Адрес канала (a-z, 0-9, _)") }
+                        )
+                        OutlinedTextField(ctitle, { ctitle = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Название канала") })
+                        Button(
+                            enabled = slug.length >= 3 && ctitle.isNotBlank(),
+                            onClick = {
+                                sc.launch {
+                                    val r = Api.rest("POST", "channels", JSONObject().put("owner_id", Api.uid).put("slug", slug).put("title", ctitle.trim()), "return=representation")
+                                    val e = Api.problem(r)
+                                    if (e != null) { toast(ctx, e); return@launch }
+                                    val id = JSONArray(r.second).getJSONObject(0).getLong("id")
+                                    val e2 = Api.problem(Api.rest("PATCH", "profiles?id=eq.${Api.uid}", JSONObject().put("channel_id", id), "return=minimal"))
+                                    if (e2 != null) toast(ctx, e2) else onSaved()
+                                }
+                            }
+                        ) { Text("Создать и привязать") }
+                    }
+                }
+            }
+
+            err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(
+                enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp),
+                onClick = {
+                    val v = validate()
+                    if (v != null) { err = v; return@Button }
+                    err = null; busy = true
+                    sc.launch {
+                        fun nul(s: String): Any = if (s.isBlank()) JSONObject.NULL else s.trim()
+                        val b1 = JSONObject().put("username", nul(username)).put("about", nul(about))
+                            .put("music_title", nul(mt)).put("music_artist", nul(ma))
+                        val e1 = Api.problem(Api.rest("PATCH", "profiles?id=eq.${Api.uid}", b1, "return=minimal"))
+                        val b2 = JSONObject().put("phone", nul(phone)).put("birthday", nul(birthday))
+                        if (p.premium) {
+                            b2.put("address", nul(address))
+                            b2.put("work_hours", if (days.isEmpty()) JSONObject.NULL else JSONObject().put("days", JSONArray(days.sorted())).put("from", from).put("to", to))
+                        }
+                        val e2 = if (e1 == null) Api.problem(Api.rest("PATCH", "profile_details?user_id=eq.${Api.uid}", b2, "return=minimal")) else null
+                        busy = false
+                        val e = e1 ?: e2
+                        if (e == null) { onSaved(); onClose() } else err = e
+                    }
+                }
+            ) { Text(if (busy) "Сохраняю…" else "Сохранить") }
+        }
+    }
+
+    if (dateDlg) {
+        val ds = rememberDatePickerState(
+            initialSelectedDateMillis = runCatching { LocalDate.parse(birthday).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
+        )
+        DatePickerDialog(
+            onDismissRequest = { dateDlg = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    ds.selectedDateMillis?.let { birthday = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString() }
+                    dateDlg = false
+                }) { Text("ОК") }
+            },
+            dismissButton = { TextButton(onClick = { dateDlg = false }) { Text("Отмена") } }
+        ) { DatePicker(state = ds) }
+    }
+}
