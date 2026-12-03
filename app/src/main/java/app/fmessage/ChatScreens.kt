@@ -91,7 +91,7 @@ fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
 }
 
 @Composable
-fun ChatScreen(peer: String, onBack: () -> Unit) {
+fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     var msgs by remember { mutableStateOf<List<Msg>>(emptyList()) }
     var text by remember { mutableStateOf("") }
     val st = rememberLazyListState()
@@ -108,8 +108,9 @@ fun ChatScreen(peer: String, onBack: () -> Unit) {
         modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
-                title = { Text(Api.nicks[peer] ?: "") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } }
+                title = { Text(Api.nicks[peer] ?: "", Modifier.clickable { onProfile() }) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+                actions = { TextButton(onClick = onProfile) { Text("Профиль") } }
             )
         }
     ) { pad ->

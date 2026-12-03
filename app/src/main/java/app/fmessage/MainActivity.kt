@@ -85,6 +85,7 @@ fun App() {
     var tab by remember { mutableStateOf(Tab.Chats) }
     var peer by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf<String?>(null) }
+    var viewUser by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(logged) { if (logged) Api.registerDevice() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (!logged) {
@@ -92,8 +93,12 @@ fun App() {
         } else {
             val p = peer
             val pg = page
-            BackHandler(enabled = p != null || pg != null) { if (pg != null) page = null else peer = null }
+            val vu = viewUser
+            BackHandler(enabled = vu != null || p != null || pg != null) {
+                if (vu != null) viewUser = null else if (pg != null) page = null else peer = null
+            }
             val key = when {
+                vu != null -> "user:$vu"
                 p != null -> "chat:$p"
                 pg != null -> "page:$pg"
                 else -> "home"
@@ -106,11 +111,19 @@ fun App() {
                 label = "root"
             ) { k ->
                 when {
-                    k.startsWith("chat:") -> ChatScreen(k.removePrefix("chat:")) { peer = null }
+                    k.startsWith("user:") -> {
+                        val id = k.removePrefix("user:")
+                        OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
+                    }
+                    k.startsWith("chat:") -> {
+                        val id = k.removePrefix("chat:")
+                        ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
+                    }
+                    k == "page:gifts" -> GiftsPage { page = null }
                     k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
                     else -> Home(
                         tab = tab, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
-                        onLogout = { Api.logout(); logged = false; tab = Tab.Chats }
+                        onLogout = { Api.logout(); logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null }
                     )
                 }
             }
