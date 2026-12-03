@@ -63,6 +63,7 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
         Section("Нужное") {
             NavRow(Icons.Outlined.WorkspacePremium, "fPremium", "Подписка и преимущества") { onPage("premium") }
             NavRow(Icons.Outlined.Star, "fStars", "Внутренняя валюта") { onPage("stars") }
+            NavRow(Icons.Outlined.CardGiftcard, "Подарки", "Магазин и мои подарки") { onPage("gifts") }
         }
         Section("Помощь") {
             NavRow(Icons.Outlined.SupportAgent, "Поддержка", "Написать в службу поддержки") { dlg = "support" }
@@ -333,7 +334,7 @@ fun StarsPage() {
     Section("О fStars") {
         ListItem(
             headlineContent = { Text("Внутренняя валюта fMessage") },
-            supportingContent = { Text("fStars начисляет администратор void_fworld.") },
+            supportingContent = { Text("fStars начисляет администратор void_fworld. Их можно потратить на подарки.") },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
     }
