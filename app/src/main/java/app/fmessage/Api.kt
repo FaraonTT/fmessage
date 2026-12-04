@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Msg(val id: Long, val from: String, val to: String, val body: String)
+data class Msg(val id: Long, val from: String, val to: String, val body: String, val at: String)
 
 class Profile(private val j: JSONObject) {
     fun str(k: String): String? = if (j.isNull(k)) null else j.optString(k).ifEmpty { null }
@@ -35,7 +36,8 @@ object Api {
     var uid = ""
     var nick = ""
     var devId = ""
-    val nicks = mutableMapOf<String, String>()
+    val nicks = mutableStateMapOf<String, String>()
+    val avatars = mutableStateMapOf<String, String?>()
     var theme by mutableStateOf("system")
     var dynamic by mutableStateOf(true)
     var accent by mutableStateOf("violet")
@@ -63,6 +65,7 @@ object Api {
 
     fun logout() {
         token = ""; refresh = ""; uid = ""; nick = ""; devId = ""
+        nicks.clear(); avatars.clear()
         save(); p.edit().remove("dev").apply()
     }
 
@@ -179,36 +182,50 @@ object Api {
         val a = JSONArray(s)
         return List(a.length()) {
             val o = a.getJSONObject(it)
-            Msg(o.getLong("id"), o.getString("sender"), o.getString("receiver"), o.getString("body"))
+            Msg(o.getLong("id"), o.getString("sender"), o.getString("receiver"), o.getString("body"), o.optString("created_at"))
         }
     }
 
+    private fun remember(o: JSONObject) {
+        val id = o.getString("id")
+        nicks[id] = o.getString("nick")
+        avatars[id] = if (o.isNull("avatar_url")) null else o.getString("avatar_url")
+    }
+
     suspend fun findUser(n: String): String? = withContext(Dispatchers.IO) {
-        val a = JSONArray(call("GET", "/rest/v1/profiles?nick=eq.$n&select=id,nick").second)
-        if (a.length() == 0) null else a.getJSONObject(0).getString("id").also { nicks[it] = n }
+        val a = JSONArray(call("GET", "/rest/v1/profiles?nick=eq.$n&select=id,nick,avatar_url").second)
+        if (a.length() == 0) null else a.getJSONObject(0).also { remember(it) }.getString("id")
+    }
+
+    /** Подгружает ник и аватарку собеседника (например, когда чат открыт из чужого профиля) */
+    suspend fun loadPeer(id: String) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val a = JSONArray(call("GET", "/rest/v1/profiles?id=eq.$id&select=id,nick,avatar_url").second)
+                if (a.length() > 0) remember(a.getJSONObject(0))
+            }
+        }
     }
 
     suspend fun chats(): List<Pair<String, Msg>> = withContext(Dispatchers.IO) {
-        val sel = "select=id,sender,receiver,body"
+        val sel = "select=id,sender,receiver,body,created_at"
         val r = call("GET", "/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&$sel")
         val last = LinkedHashMap<String, Msg>()
         parse(r.second).forEach {
             val peer = if (it.from == uid) it.to else it.from
             if (peer !in last) last[peer] = it
         }
-        val miss = last.keys.filter { it !in nicks }
+        val miss = last.keys.filter { it !in avatars || it !in nicks }
         if (miss.isNotEmpty()) {
-            val a = JSONArray(call("GET", "/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick").second)
-            for (i in 0 until a.length()) {
-                val o = a.getJSONObject(i); nicks[o.getString("id")] = o.getString("nick")
-            }
+            val a = JSONArray(call("GET", "/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick,avatar_url").second)
+            for (i in 0 until a.length()) remember(a.getJSONObject(i))
         }
         last.map { it.key to it.value }
     }
 
     suspend fun thread(peer: String): List<Msg> = withContext(Dispatchers.IO) {
         val q = "or=(and(sender.eq.$uid,receiver.eq.$peer),and(sender.eq.$peer,receiver.eq.$uid))"
-        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=id,sender,receiver,body").second).reversed()
+        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=id,sender,receiver,body,created_at").second).reversed()
     }
 
     suspend fun send(peer: String, text: String): Boolean = withContext(Dispatchers.IO) {

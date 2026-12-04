@@ -382,10 +382,14 @@ fun EditProfile(
     LaunchedEffect(Unit) { owned = loadOwned() }
     val tm = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
     val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    val wide = Modifier.fillMaxWidth()
 
     fun validate(): String? {
         if (username.isNotEmpty() && !Regex("^[A-Za-z0-9_]{4,16}$").matches(username)) return "Имя пользователя: 4–16 символов (буквы, цифры, _)"
-        if (phone.isNotEmpty() && !Regex("^\\+[0-9]{5,15}$").matches(phone)) return "Номер в формате +79991234567"
+        // обычный номер — 5–15 цифр, коллекционный +0... может быть короче (например +0000)
+        val regularPhone = Regex("^\\+[1-9][0-9]{4,14}$")
+        val collectiblePhone = Regex("^\\+0[0-9]{1,14}$")
+        if (phone.isNotEmpty() && !(regularPhone.matches(phone) || collectiblePhone.matches(phone))) return "Номер: +79991234567 или коллекционный +0…"
         if (p.premium && days.isNotEmpty() && !(tm.matches(from) && tm.matches(to))) return "Время в формате ЧЧ:ММ"
         return null
     }
@@ -400,7 +404,7 @@ fun EditProfile(
             Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (owned.first.isNotEmpty() || owned.second.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), colors = low) {
+            if (owned.first.isNotEmpty() || owned.second.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), colors = low, modifier = wide) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DiamondMark(16.dp, CollectibleColor)
@@ -427,18 +431,18 @@ fun EditProfile(
                 }
             }
             OutlinedTextField(
-                username, { username = it.take(16) }, Modifier.fillMaxWidth(), singleLine = true,
+                username, { username = it.take(16) }, wide, singleLine = true,
                 label = { Text("Имя пользователя (4–16 символов)") },
                 supportingText = {
                     Text(if (owned.first.any { it.equals(username, true) }) "Коллекционное имя ваше" else "Коллекционные имена — только у void_fworld")
                 }
             )
             OutlinedTextField(
-                about, { about = it.take(300) }, Modifier.fillMaxWidth(), minLines = 3,
+                about, { about = it.take(300) }, wide, minLines = 3,
                 label = { Text("О себе") }, supportingText = { Text("${about.length}/300 · пустое поле удаляет описание") }
             )
             OutlinedTextField(
-                phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(16) }, Modifier.fillMaxWidth(), singleLine = true,
+                phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(16) }, wide, singleLine = true,
                 label = { Text("Номер телефона") },
                 supportingText = {
                     Text(
@@ -448,7 +452,7 @@ fun EditProfile(
                     )
                 }
             )
-            Card(shape = RoundedCornerShape(20.dp), colors = low) {
+            Card(shape = RoundedCornerShape(20.dp), colors = low, modifier = wide) {
                 ListItem(
                     overlineContent = { Text("День рождения") },
                     headlineContent = { Text(dateText(birthday) ?: "Не выбрано") },
@@ -461,10 +465,10 @@ fun EditProfile(
 
             if (p.premium) {
                 OutlinedTextField(
-                    address, { address = it.take(200) }, Modifier.fillMaxWidth(),
+                    address, { address = it.take(200) }, wide,
                     label = { Text("Адрес") }, leadingIcon = { Icon(Icons.Outlined.LocationOn, null) }
                 )
-                Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                Card(shape = RoundedCornerShape(20.dp), colors = low, modifier = wide) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Часы работы", style = MaterialTheme.typography.titleMedium)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -484,7 +488,7 @@ fun EditProfile(
                     }
                 }
             } else {
-                Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                Card(shape = RoundedCornerShape(20.dp), colors = low, modifier = wide) {
                     ListItem(
                         headlineContent = { Text("Адрес и часы работы") },
                         supportingContent = { Text("Доступно только с fPremium") },
@@ -495,11 +499,11 @@ fun EditProfile(
                 }
             }
 
-            Card(shape = RoundedCornerShape(20.dp), colors = low) {
+            Card(shape = RoundedCornerShape(20.dp), colors = low, modifier = wide) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Музыка", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(mt, { mt = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Название композиции") })
-                    OutlinedTextField(ma, { ma = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Исполнитель") })
+                    OutlinedTextField(mt, { mt = it.take(60) }, wide, singleLine = true, label = { Text("Название композиции") })
+                    OutlinedTextField(ma, { ma = it.take(60) }, wide, singleLine = true, label = { Text("Исполнитель") })
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = pickMusic) {
                             Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
@@ -516,7 +520,7 @@ fun EditProfile(
                 }
             }
 
-            Card(shape = RoundedCornerShape(20.dp), colors = low) {
+            Card(shape = RoundedCornerShape(20.dp), colors = low, modifier = wide) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Канал", style = MaterialTheme.typography.titleMedium)
                     if (ch != null) {
@@ -530,9 +534,9 @@ fun EditProfile(
                     } else {
                         OutlinedTextField(
                             slug, { slug = it.lowercase().filter { c -> (c.isLetterOrDigit() && c.code < 128) || c == '_' }.take(32) },
-                            Modifier.fillMaxWidth(), singleLine = true, label = { Text("Адрес канала (a-z, 0-9, _)") }
+                            wide, singleLine = true, label = { Text("Адрес канала (a-z, 0-9, _)") }
                         )
-                        OutlinedTextField(ctitle, { ctitle = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Название канала") })
+                        OutlinedTextField(ctitle, { ctitle = it.take(60) }, wide, singleLine = true, label = { Text("Название канала") })
                         Button(
                             enabled = slug.length >= 3 && ctitle.isNotBlank(),
                             onClick = {
@@ -555,7 +559,7 @@ fun EditProfile(
                 enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp),
                 onClick = {
                     val v = validate()
-                    if (v != null) { err = v; return@Button }
+                    if (v != null) { err = v; toast(ctx, v); return@Button }
                     err = null; busy = true
                     sc.launch {
                         fun nul(s: String): Any = if (s.isBlank()) JSONObject.NULL else s.trim()
@@ -570,7 +574,7 @@ fun EditProfile(
                         val e2 = if (e1 == null) Api.problem(Api.rest("PATCH", "profile_details?user_id=eq.${Api.uid}", b2, "return=minimal")) else null
                         busy = false
                         val e = e1 ?: e2
-                        if (e == null) { onSaved(); onClose() } else err = e
+                        if (e == null) { onSaved(); onClose() } else { err = e; toast(ctx, e) }
                     }
                 }
             ) { Text(if (busy) "Сохраняю…" else "Сохранить") }
