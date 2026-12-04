@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +88,8 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
     val sc = rememberCoroutineScope()
     var pr by remember { mutableStateOf<Profile?>(null) }
     var ch by remember { mutableStateOf<JSONObject?>(null) }
-    var gifts by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
+    var gifts by remember { mutableStateOf<List<UserGift>>(emptyList()) }
+    var cn by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(false) }
     var chooser by remember { mutableStateOf(false) }
@@ -99,6 +101,7 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
         ch = p?.long("channel_id")?.let { id ->
             runCatching { Api.rows("channels?id=eq.$id&select=*").getJSONObject(0) }.getOrNull()
         }
+        cn = isCollectibleName(p?.str("username"))
         gifts = loadGifts(Api.uid)
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -123,7 +126,7 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
         if (e) EditProfile(
             p, ch, onClose = { edit = false }, onSaved = { tick++ },
             pickMusic = { kind = "music"; picker.launch("audio/*") }, onPage = onPage
-        ) else ProfileView(p, ch, gifts, true, onPage) {
+        ) else ProfileView(p, ch, gifts, true, cn, onPage) {
             ActionBtn(Icons.Outlined.PhotoCamera, "Выбрать фото") { chooser = true }
             ActionBtn(Icons.Outlined.Edit, "Изменить") { edit = true }
             ActionBtn(Icons.Outlined.Settings, "Настройки профиля", onSettings)
@@ -159,16 +162,19 @@ fun RowScope.ActionBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
+/** Строка в стиле Telegram: значение сверху, подпись под ним; коллекционные — градиент и значок */
 @Composable
 fun InfoRow(
     icon: ImageVector, label: String, value: String?, locked: Boolean = false,
-    badge: String? = null, onClick: (() -> Unit)? = null
+    collectible: Boolean = false, onClick: (() -> Unit)? = null
 ) {
     ListItem(
-        overlineContent = { Text(label) },
         headlineContent = {
-            Text(value ?: "Не указано", color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+            if (value == null) Text("Не указано", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (collectible) Text(value, style = LocalTextStyle.current.copy(brush = CollectibleBrush), fontWeight = FontWeight.SemiBold)
+            else Text(value)
         },
+        supportingContent = { Text(label) },
         leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
         trailingContent = when {
             locked -> ({
@@ -177,7 +183,7 @@ fun InfoRow(
                     leadingIcon = { Icon(Icons.Filled.Lock, null, Modifier.size(16.dp)) }
                 )
             })
-            badge != null -> ({ AssistChip(onClick = {}, label = { Text(badge) }) })
+            collectible && value != null -> ({ CollectibleChip() })
             else -> null
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -218,47 +224,61 @@ fun MusicRow(url: String, title: String, artist: String) {
     )
 }
 
-/** Общий экран профиля: mine = свой (с подсказками «не указано» и Premium-замками), иначе чужой */
+/** Общий экран профиля (свой/чужой) в стиле Telegram: центрированная аватарка, @имя, коллекционные значки, сетка подарков */
 @Composable
 fun ProfileView(
-    p: Profile, ch: JSONObject?, gifts: List<Triple<String, String, Int>>, mine: Boolean,
+    p: Profile, ch: JSONObject?, gifts: List<UserGift>, mine: Boolean, collectibleName: Boolean,
     onPage: (String) -> Unit, actions: @Composable RowScope.() -> Unit
 ) {
     val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    val name = p.str("username") ?: p.str("nick") ?: "?"
+    val nick = p.str("nick") ?: "?"
+    val username = p.str("username")
+    var detail by remember { mutableStateOf<UserGift?>(null) }
+    var allGifts by remember { mutableStateOf(false) }
+    val ring: Brush = if (p.premium) Brush.sweepGradient(listOf(Color(0xFFFFC857), Color(0xFFFF8A5B), Color(0xFFFFC857)))
+    else SolidColor(MaterialTheme.colorScheme.background)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Box(Modifier.fillMaxWidth().height(172.dp)) {
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) {
+        Box(Modifier.fillMaxWidth().height(200.dp)) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))) {
                 val b = p.str("banner_url")
                 if (b != null) AsyncImage(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else Box(
                     Modifier.fillMaxSize().background(
-                        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer))
+                        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))
                     )
                 )
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.30f)))))
             }
             Box(
-                Modifier.align(Alignment.BottomStart).offset(x = 20.dp, y = 48.dp).size(100.dp)
-                    .border(4.dp, MaterialTheme.colorScheme.background, CircleShape).clip(CircleShape)
+                Modifier.align(Alignment.BottomCenter).offset(y = 54.dp).size(112.dp)
+                    .border(4.dp, ring, CircleShape).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 Alignment.Center
             ) {
                 val a = p.str("avatar_url")
                 if (a != null) AsyncImage(a, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Text(name.take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                else Text(nick.take(1).uppercase(), style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
-        Spacer(Modifier.height(56.dp))
+        Spacer(Modifier.height(62.dp))
         Appear {
-            Column(Modifier.padding(horizontal = 20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(nick, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     if (p.premium) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         Icon(Icons.Outlined.WorkspacePremium, "fPremium", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                Text("@${p.str("nick")}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (username != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (collectibleName) {
+                            DiamondMark(14.dp, CollectibleColor)
+                            Spacer(Modifier.width(4.dp))
+                            Text("@$username", style = MaterialTheme.typography.titleMedium.copy(brush = CollectibleBrush), fontWeight = FontWeight.SemiBold)
+                        } else Text("@$username", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else if (mine) Text("Имя пользователя не задано", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -277,17 +297,45 @@ fun ProfileView(
                 )
             }
         }
-        Appear {
+        val phone = p.str("phone")
+        val bd = dateText(p.str("birthday"))
+        val about = p.str("about")
+        val addr = p.str("address")
+        val hrs = hoursText(p.hours)
+        val phoneCollectible = phone?.startsWith("+0") == true
+        if (mine || phone != null || username != null || bd != null || about != null || addr != null || hrs != null) Appear {
+            Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
+                if (mine || phone != null) InfoRow(
+                    Icons.Outlined.Phone, "Номер телефона",
+                    phone?.let { if (phoneCollectible) prettyPhone(it) else it }, collectible = phoneCollectible
+                )
+                if (mine || username != null) InfoRow(Icons.Outlined.AlternateEmail, "Имя пользователя", username?.let { "@$it" }, collectible = collectibleName)
+                if (mine || about != null) InfoRow(Icons.Outlined.Info, "О себе", about)
+                if (mine || bd != null) InfoRow(Icons.Outlined.Cake, "День рождения", bd)
+                if (mine) {
+                    InfoRow(Icons.Outlined.LocationOn, "Адрес", addr, locked = !p.premium, onClick = { onPage("premium") })
+                    InfoRow(Icons.Outlined.Schedule, "Часы работы", hrs, locked = !p.premium, onClick = { onPage("premium") })
+                } else {
+                    if (addr != null) InfoRow(Icons.Outlined.LocationOn, "Адрес", addr)
+                    if (hrs != null) InfoRow(Icons.Outlined.Schedule, "Часы работы", hrs)
+                }
+            }
+        }
+        if (mine || gifts.isNotEmpty()) Appear {
             Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Подарки", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (gifts.isNotEmpty()) Text("${gifts.sumOf { it.third }}", color = MaterialTheme.colorScheme.primary)
+                        if (gifts.isNotEmpty()) Text("${gifts.size}", color = MaterialTheme.colorScheme.primary)
                         if (mine) TextButton(onClick = { onPage("gifts") }) { Text("Магазин") }
                     }
                     if (gifts.isEmpty()) Text("Пока нет подарков", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        gifts.forEach { (id, title, n) -> GiftTile(id, title, "×$n") }
+                    else {
+                        Spacer(Modifier.height(8.dp))
+                        GiftsGrid(if (allGifts) gifts else gifts.take(6)) { detail = it }
+                        if (gifts.size > 6) TextButton(onClick = { allGifts = !allGifts }) {
+                            Text(if (allGifts) "Свернуть" else "Показать все (${gifts.size})")
+                        }
                     }
                 }
             }
@@ -302,26 +350,8 @@ fun ProfileView(
                 )
             }
         }
-        val phone = p.str("phone")
-        val bd = dateText(p.str("birthday"))
-        val about = p.str("about")
-        val addr = p.str("address")
-        val hrs = hoursText(p.hours)
-        if (mine || phone != null || bd != null || about != null || addr != null || hrs != null) Appear {
-            Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
-                if (mine || phone != null) InfoRow(Icons.Outlined.Phone, "Номер телефона", phone, badge = if (phone?.startsWith("+0") == true) "Коллекционный" else null)
-                if (mine || bd != null) InfoRow(Icons.Outlined.Cake, "День рождения", bd)
-                if (mine || about != null) InfoRow(Icons.Outlined.Info, "О себе", about)
-                if (mine) {
-                    InfoRow(Icons.Outlined.LocationOn, "Адрес", addr, locked = !p.premium, onClick = { onPage("premium") })
-                    InfoRow(Icons.Outlined.Schedule, "Часы работы", hrs, locked = !p.premium, onClick = { onPage("premium") })
-                } else {
-                    if (addr != null) InfoRow(Icons.Outlined.LocationOn, "Адрес", addr)
-                    if (hrs != null) InfoRow(Icons.Outlined.Schedule, "Часы работы", hrs)
-                }
-            }
-        }
     }
+    detail?.let { GiftDetailDialog(it) { detail = null } }
 }
 
 @Composable
@@ -348,6 +378,8 @@ fun EditProfile(
     var err by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var dateDlg by remember { mutableStateOf(false) }
+    var owned by remember { mutableStateOf(emptyList<String>() to emptyList<String>()) }
+    LaunchedEffect(Unit) { owned = loadOwned() }
     val tm = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
     val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
 
@@ -368,10 +400,38 @@ fun EditProfile(
             Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (owned.first.isNotEmpty() || owned.second.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), colors = low) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DiamondMark(16.dp, CollectibleColor)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Мои коллекционные", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (owned.first.isNotEmpty()) {
+                        Text("Имена", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            owned.first.forEach { n ->
+                                FilterChip(selected = username.equals(n, true), onClick = { username = n }, label = { Text("@$n") })
+                            }
+                        }
+                    }
+                    if (owned.second.isNotEmpty()) {
+                        Text("Номера", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            owned.second.forEach { n ->
+                                FilterChip(selected = phone == n, onClick = { phone = n }, label = { Text(prettyPhone(n)) })
+                            }
+                        }
+                    }
+                    Text("Нажмите, чтобы подставить, затем «Сохранить»", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             OutlinedTextField(
                 username, { username = it.take(16) }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Имя пользователя (4–16 символов)") },
-                supportingText = { Text("Коллекционные имена — только у void_fworld") }
+                supportingText = {
+                    Text(if (owned.first.any { it.equals(username, true) }) "Коллекционное имя ваше" else "Коллекционные имена — только у void_fworld")
+                }
             )
             OutlinedTextField(
                 about, { about = it.take(300) }, Modifier.fillMaxWidth(), minLines = 3,
@@ -380,7 +440,13 @@ fun EditProfile(
             OutlinedTextField(
                 phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(16) }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Номер телефона") },
-                supportingText = { Text(if (phone.startsWith("+0")) "Номера +0 коллекционные: только у void_fworld" else "Формат: +79991234567") }
+                supportingText = {
+                    Text(
+                        if (owned.second.contains(phone)) "Коллекционный номер ваш"
+                        else if (phone.startsWith("+0")) "Номера +0 коллекционные: только у void_fworld"
+                        else "Формат: +79991234567"
+                    )
+                }
             )
             Card(shape = RoundedCornerShape(20.dp), colors = low) {
                 ListItem(

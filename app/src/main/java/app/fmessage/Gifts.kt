@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,37 +75,105 @@ fun VoidStar(modifier: Modifier = Modifier) {
 @Composable
 fun GiftIcon(id: String, size: Dp) {
     if (id == "void_star") VoidStar(Modifier.size(size))
-    else Icon(Icons.Outlined.CardGiftcard, null, Modifier.size(size * 0.7f), tint = MaterialTheme.colorScheme.primary)
+    else Icon(Icons.Outlined.CardGiftcard, null, Modifier.size(size * 0.7f), tint = Color.White)
 }
 
+/** Цвет фона карточки подарка (как в Telegram: каждый подарок со своим фоном) */
+fun giftColors(id: String): Pair<Color, Color> =
+    if (id == "void_star") Color(0xFF4A2CB0) to Color(0xFF0B0221)
+    else {
+        val h = ((id.hashCode() and 0x7fffffff) % 360).toFloat()
+        Color.hsv(h, 0.55f, 0.85f) to Color.hsv(h, 0.75f, 0.42f)
+    }
+
 @Composable
-fun GiftTile(id: String, title: String, sub: String, onClick: (() -> Unit)? = null) {
+fun GiftCard(id: String, title: String, corner: String?, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val (c1, c2) = giftColors(id)
     Column(
-        Modifier.width(88.dp).then(if (onClick != null) Modifier.bounceClick(onClick) else Modifier),
+        modifier.then(if (onClick != null) Modifier.bounceClick(onClick) else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            Modifier.size(72.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(20.dp)),
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.dp))
+                .background(Brush.radialGradient(listOf(c1, c2))),
             Alignment.Center
-        ) { GiftIcon(id, 52.dp) }
+        ) {
+            GiftIcon(id, 60.dp)
+            if (corner != null) Text(
+                corner,
+                Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall, color = Color.White
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
     }
 }
 
-/** Полученные подарки пользователя: (id подарка, название, количество) */
-suspend fun loadGifts(userId: String): List<Triple<String, String, Int>> = runCatching {
+/** Карточка для магазина/выбора: в углу цена */
+@Composable
+fun GiftTile(id: String, title: String, sub: String, onClick: (() -> Unit)? = null) {
+    GiftCard(id, title, sub, onClick, Modifier.width(108.dp))
+}
+
+data class UserGift(val id: Long, val giftId: String, val title: String, val from: String, val message: String?, val date: String)
+
+/** Полученные подарки пользователя (каждый отдельно, новые сверху) */
+suspend fun loadGifts(userId: String): List<UserGift> = runCatching {
     val t = Api.rows("gifts?select=id,title")
     val titles = (0 until t.length()).associate { t.getJSONObject(it).getString("id") to t.getJSONObject(it).getString("title") }
-    val a = Api.rows("user_gifts?receiver_id=eq.$userId&select=gift_id&order=id.desc&limit=500")
-    val counts = LinkedHashMap<String, Int>()
-    for (i in 0 until a.length()) {
-        val g = a.getJSONObject(i).getString("gift_id")
-        counts[g] = (counts[g] ?: 0) + 1
+    val a = Api.rows("user_gifts?receiver_id=eq.$userId&select=id,gift_id,message,created_at,sender:profiles!sender_id(nick)&order=id.desc&limit=200")
+    List(a.length()) {
+        val o = a.getJSONObject(it)
+        val gid = o.getString("gift_id")
+        UserGift(
+            o.getLong("id"), gid, titles[gid] ?: gid,
+            o.optJSONObject("sender")?.optString("nick") ?: "?",
+            if (o.isNull("message")) null else o.getString("message"),
+            o.getString("created_at").take(10)
+        )
     }
-    counts.map { Triple(it.key, titles[it.key] ?: it.key, it.value) }
 }.getOrDefault(emptyList())
+
+@Composable
+fun GiftsGrid(gifts: List<UserGift>, onOpen: (UserGift) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        gifts.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { g -> GiftCard(g.giftId, g.title, null, { onOpen(g) }, Modifier.weight(1f)) }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
+    val (c1, c2) = giftColors(g.giftId)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(190.dp).clip(RoundedCornerShape(30.dp)).background(Brush.radialGradient(listOf(c1, c2))),
+                    Alignment.Center
+                ) { GiftIcon(g.giftId, 130.dp) }
+                Spacer(Modifier.height(14.dp))
+                Text(g.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("От @${g.from} · ${g.date}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (g.message != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Card(
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) { Text(g.message, Modifier.padding(12.dp)) }
+                }
+            }
+        }
+    )
+}
 
 @Composable
 fun SendGiftDialog(
@@ -117,12 +187,17 @@ fun SendGiftDialog(
     var bal by remember { mutableStateOf<Int?>(null) }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val (c1, c2) = giftColors(giftId)
     LaunchedEffect(Unit) {
         runCatching { bal = Api.rows("profiles?id=eq.${Api.uid}&select=stars").getJSONObject(0).getInt("stars") }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { GiftIcon(giftId, 48.dp) },
+        icon = {
+            Box(Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)).background(Brush.radialGradient(listOf(c1, c2))), Alignment.Center) {
+                GiftIcon(giftId, 60.dp)
+            }
+        },
         title = { Text("Подарить «$title»") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,9 +257,10 @@ fun GiftPicker(toId: String, toNick: String, onDismiss: () -> Unit, onSent: () -
 @Composable
 fun GiftsPage(onBack: () -> Unit) {
     var shop by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var mine by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
+    var mine by remember { mutableStateOf<List<UserGift>>(emptyList()) }
     var bal by remember { mutableStateOf(0) }
     var pick by remember { mutableStateOf<JSONObject?>(null) }
+    var detail by remember { mutableStateOf<UserGift?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(tick) {
         runCatching { bal = Api.rows("profiles?id=eq.${Api.uid}&select=stars").getJSONObject(0).getInt("stars") }
@@ -216,9 +292,9 @@ fun GiftsPage(onBack: () -> Unit) {
                 )
             }
             Section("Мои подарки") {
-                if (mine.isEmpty()) Text("Пока нет подарков", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    mine.forEach { GiftTile(it.first, it.second, "×${it.third}") }
+                Column(Modifier.padding(16.dp)) {
+                    if (mine.isEmpty()) Text("Пока нет подарков", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else GiftsGrid(mine) { detail = it }
                 }
             }
         }
@@ -229,6 +305,7 @@ fun GiftsPage(onBack: () -> Unit) {
             onDismiss = { pick = null }, onSent = { pick = null; tick++ }
         )
     }
+    detail?.let { GiftDetailDialog(it) { detail = null } }
 }
 
 /** Профиль другого пользователя: Написать и Подарить */
@@ -236,7 +313,8 @@ fun GiftsPage(onBack: () -> Unit) {
 fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
     var p by remember { mutableStateOf<Profile?>(null) }
     var ch by remember { mutableStateOf<JSONObject?>(null) }
-    var gifts by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
+    var gifts by remember { mutableStateOf<List<UserGift>>(emptyList()) }
+    var cn by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var giftDlg by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
@@ -245,6 +323,7 @@ fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
         if (r == null) failed = true else {
             p = r
             ch = r.long("channel_id")?.let { c -> runCatching { Api.rows("channels?id=eq.$c&select=*").getJSONObject(0) }.getOrNull() }
+            cn = isCollectibleName(r.str("username"))
             gifts = loadGifts(id)
         }
     }
@@ -258,7 +337,7 @@ fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
             val pr = p
             if (pr == null) Box(Modifier.fillMaxSize(), Alignment.Center) {
                 if (failed) Text("Профиль не найден") else CircularProgressIndicator()
-            } else ProfileView(pr, ch, gifts, false, {}) {
+            } else ProfileView(pr, ch, gifts, false, cn, {}) {
                 ActionBtn(Icons.Outlined.Email, "Написать", onChat)
                 ActionBtn(Icons.Outlined.CardGiftcard, "Подарить") { giftDlg = true }
             }
