@@ -1,0 +1,123 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.fmessage
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+@Composable
+fun AuthScreen(onDone: () -> Unit) {
+    var n by remember { mutableStateOf("") }
+    var pw by remember { mutableStateOf("") }
+    var pw2 by remember { mutableStateOf("") }
+    var reg by remember { mutableStateOf(false) }
+    var show by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val sc = rememberCoroutineScope()
+    val c = MaterialTheme.colorScheme
+    val vt = if (show) VisualTransformation.None else PasswordVisualTransformation()
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.primaryContainer, c.background)))) {
+        Column(
+            Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.height(32.dp))
+            Appear {
+                Box(
+                    Modifier.size(96.dp).background(Brush.linearGradient(listOf(c.primary, c.tertiary)), RoundedCornerShape(30.dp)),
+                    Alignment.Center
+                ) { Icon(Icons.Filled.Chat, null, Modifier.size(48.dp), tint = c.onPrimary) }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("fMessage", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = c.onPrimaryContainer)
+            Text("Общайтесь быстро и красиво", color = c.onPrimaryContainer.copy(alpha = 0.75f))
+            Spacer(Modifier.height(28.dp))
+            Appear {
+                Card(
+                    shape = RoundedCornerShape(32.dp), modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = c.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                ) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            listOf("Вход", "Регистрация").forEachIndexed { i, l ->
+                                SegmentedButton(
+                                    selected = (reg == (i == 1)), onClick = { reg = (i == 1); err = "" },
+                                    shape = SegmentedButtonDefaults.itemShape(i, 2)
+                                ) { Text(l) }
+                            }
+                        }
+                        OutlinedTextField(
+                            n, { v -> n = v.lowercase().filter { (it.isLetterOrDigit() && it.code < 128) || it == '_' }.take(20) },
+                            Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+                            label = { Text("Ник") }, leadingIcon = { Icon(Icons.Outlined.Person, null) },
+                            supportingText = { Text("a–z, 0–9, _ · от 3 символов") }
+                        )
+                        OutlinedTextField(
+                            pw, { pw = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+                            label = { Text("Пароль") }, leadingIcon = { Icon(Icons.Outlined.Lock, null) },
+                            visualTransformation = vt,
+                            trailingIcon = {
+                                IconButton(onClick = { show = !show }) {
+                                    Icon(if (show) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Показать пароль")
+                                }
+                            }
+                        )
+                        AnimatedVisibility(reg) {
+                            OutlinedTextField(
+                                pw2, { pw2 = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+                                label = { Text("Повторите пароль") }, leadingIcon = { Icon(Icons.Outlined.Lock, null) },
+                                visualTransformation = vt, isError = pw2.isNotEmpty() && pw2 != pw
+                            )
+                        }
+                        if (err.isNotEmpty()) Text(err, color = c.error)
+                        Button(
+                            onClick = {
+                                if (n.length < 3) { err = "Ник от 3 символов"; return@Button }
+                                if (pw.length < 6) { err = "Пароль от 6 символов"; return@Button }
+                                if (reg && pw != pw2) { err = "Пароли не совпадают"; return@Button }
+                                busy = true; err = ""
+                                sc.launch {
+                                    val e = if (reg) Api.signUp(n, pw) else Api.login(n, pw)
+                                    busy = false
+                                    if (e == null) onDone() else err = e
+                                }
+                            },
+                            enabled = !busy, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)
+                        ) {
+                            if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = c.onPrimary)
+                            else Text(if (reg) "Создать аккаунт" else "Войти", style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Пароль нельзя восстановить — запомните его", style = MaterialTheme.typography.bodySmall,
+                color = c.onPrimaryContainer.copy(alpha = 0.7f), textAlign = TextAlign.Center
+            )
+        }
+    }
+}

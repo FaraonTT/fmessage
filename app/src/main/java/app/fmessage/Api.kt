@@ -16,7 +16,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Msg(val id: Long, val from: String, val to: String, val body: String, val at: String)
+data class Msg(
+    val id: Long, val from: String, val to: String, val body: String, val at: String,
+    val readAt: String? = null, val replyTo: Long? = null, val image: String? = null, val edited: Boolean = false
+)
+
+data class ChatPreview(val peer: String, val last: Msg, val unread: Int)
 
 class Profile(private val j: JSONObject) {
     fun str(k: String): String? = if (j.isNull(k)) null else j.optString(k).ifEmpty { null }
@@ -29,6 +34,7 @@ class Profile(private val j: JSONObject) {
 object Api {
     const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
     const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
+    private const val MSG_COLS = "id,sender,receiver,body,created_at,read_at,reply_to,image_url,edited_at"
     private val http = OkHttpClient()
     private lateinit var p: SharedPreferences
     var token = ""
@@ -182,7 +188,13 @@ object Api {
         val a = JSONArray(s)
         return List(a.length()) {
             val o = a.getJSONObject(it)
-            Msg(o.getLong("id"), o.getString("sender"), o.getString("receiver"), o.getString("body"), o.optString("created_at"))
+            Msg(
+                o.getLong("id"), o.getString("sender"), o.getString("receiver"), o.getString("body"), o.optString("created_at"),
+                if (o.isNull("read_at")) null else o.getString("read_at"),
+                if (o.isNull("reply_to")) null else o.getLong("reply_to"),
+                if (o.isNull("image_url")) null else o.getString("image_url"),
+                !o.isNull("edited_at")
+            )
         }
     }
 
@@ -207,31 +219,40 @@ object Api {
         }
     }
 
-    suspend fun chats(): List<Pair<String, Msg>> = withContext(Dispatchers.IO) {
-        val sel = "select=id,sender,receiver,body,created_at"
-        val r = call("GET", "/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&$sel")
+    suspend fun chats(): List<ChatPreview> = withContext(Dispatchers.IO) {
+        val r = call("GET", "/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&select=$MSG_COLS")
         val last = LinkedHashMap<String, Msg>()
+        val unread = HashMap<String, Int>()
         parse(r.second).forEach {
             val peer = if (it.from == uid) it.to else it.from
             if (peer !in last) last[peer] = it
+            if (it.to == uid && it.readAt == null) unread[peer] = (unread[peer] ?: 0) + 1
         }
         val miss = last.keys.filter { it !in avatars || it !in nicks }
         if (miss.isNotEmpty()) {
             val a = JSONArray(call("GET", "/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick,avatar_url").second)
             for (i in 0 until a.length()) remember(a.getJSONObject(i))
         }
-        last.map { it.key to it.value }
+        last.map { ChatPreview(it.key, it.value, unread[it.key] ?: 0) }
     }
 
     suspend fun thread(peer: String): List<Msg> = withContext(Dispatchers.IO) {
         val q = "or=(and(sender.eq.$uid,receiver.eq.$peer),and(sender.eq.$peer,receiver.eq.$uid))"
-        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=id,sender,receiver,body,created_at").second).reversed()
+        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=$MSG_COLS").second).reversed()
     }
 
-    suspend fun send(peer: String, text: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun send(peer: String, text: String, replyTo: Long? = null, image: String? = null): Boolean = withContext(Dispatchers.IO) {
         try {
             val body = JSONObject().put("sender", uid).put("receiver", peer).put("body", text)
+            if (replyTo != null && replyTo > 0) body.put("reply_to", replyTo)
+            if (image != null) body.put("image_url", image)
             call("POST", "/rest/v1/messages", body, mapOf("Prefer" to "return=minimal")).first in 200..299
         } catch (e: Exception) { false }
     }
+
+    suspend fun markRead(peer: String) { rest("POST", "rpc/mark_read", JSONObject().put("p_peer", peer)) }
+
+    suspend fun editMessage(id: Long, text: String) = rest("POST", "rpc/edit_message", JSONObject().put("p_id", id).put("p_body", text))
+
+    suspend fun deleteMessage(id: Long) = rest("DELETE", "messages?id=eq.$id", null, "return=minimal")
 }

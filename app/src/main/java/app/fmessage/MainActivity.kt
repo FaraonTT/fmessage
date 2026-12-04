@@ -19,14 +19,11 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 class Accent(val light: Long, val dark: Long, val cLight: Long, val cDark: Long)
 
@@ -167,49 +164,5 @@ fun Home(tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> U
                 Tab.Admin -> if (isAdmin) AdminScreen() else ChatsScreen(onOpen)
             }
         }
-    }
-}
-
-@Composable
-fun AuthScreen(onDone: () -> Unit) {
-    var n by remember { mutableStateOf("") }
-    var pw by remember { mutableStateOf("") }
-    var reg by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val sc = rememberCoroutineScope()
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp),
-        Arrangement.Center, Alignment.CenterHorizontally
-    ) {
-        Text("fMessage", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(32.dp))
-        OutlinedTextField(
-            n, { v -> n = v.lowercase().filter { (it.isLetterOrDigit() && it.code < 128) || it == '_' }.take(20) },
-            label = { Text("Ник (a-z, 0-9, _)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            pw, { pw = it }, label = { Text("Пароль") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth()
-        )
-        if (err.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text(err, color = MaterialTheme.colorScheme.error)
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = {
-                if (n.length < 3) { err = "Ник от 3 символов"; return@Button }
-                busy = true; err = ""
-                sc.launch {
-                    val e = if (reg) Api.signUp(n, pw) else Api.login(n, pw)
-                    busy = false
-                    if (e == null) onDone() else err = e
-                }
-            },
-            enabled = !busy, modifier = Modifier.fillMaxWidth()
-        ) { Text(if (reg) "Создать аккаунт" else "Войти") }
-        TextButton(onClick = { reg = !reg; err = "" }) { Text(if (reg) "Уже есть аккаунт" else "Регистрация") }
     }
 }
