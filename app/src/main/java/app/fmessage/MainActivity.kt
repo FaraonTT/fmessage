@@ -41,7 +41,8 @@ val accents = linkedMapOf(
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
     Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person),
-    Settings("Настройки", Icons.Filled.Settings, Icons.Outlined.Settings)
+    Settings("Настройки", Icons.Filled.Settings, Icons.Outlined.Settings),
+    Admin("Админ", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -86,7 +87,16 @@ fun App() {
     var peer by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf<String?>(null) }
     var viewUser by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(logged) { if (logged) Api.registerDevice() }
+    var isAdmin by remember { mutableStateOf(false) }
+    LaunchedEffect(logged) {
+        if (logged) {
+            Api.registerDevice()
+            // Админ-вкладка только для void_fworld; права также проверяет сервер (is_admin())
+            isAdmin = Api.nick == "void_fworld" && runCatching {
+                Api.rows("profiles?id=eq.${Api.uid}&select=is_admin").getJSONObject(0).getBoolean("is_admin")
+            }.getOrDefault(false)
+        } else isAdmin = false
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (!logged) {
             AuthScreen { logged = true }
@@ -122,8 +132,8 @@ fun App() {
                     k == "page:gifts" -> GiftsPage { page = null }
                     k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
                     else -> Home(
-                        tab = tab, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
-                        onLogout = { Api.logout(); logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null }
+                        tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
+                        onLogout = { Api.logout(); logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null; isAdmin = false }
                     )
                 }
             }
@@ -132,10 +142,10 @@ fun App() {
 }
 
 @Composable
-fun Home(tab: Tab, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit, onLogout: () -> Unit) {
+fun Home(tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit, onLogout: () -> Unit) {
     Scaffold(bottomBar = {
         NavigationBar {
-            Tab.values().forEach { t ->
+            Tab.values().filter { it != Tab.Admin || isAdmin }.forEach { t ->
                 NavigationBarItem(
                     selected = tab == t, onClick = { onTab(t) },
                     icon = { Icon(if (tab == t) t.on else t.off, contentDescription = t.label) },
@@ -154,6 +164,7 @@ fun Home(tab: Tab, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (Stri
                 Tab.Chats -> ChatsScreen(onOpen)
                 Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
                 Tab.Settings -> SettingsScreen(onPage, onLogout)
+                Tab.Admin -> if (isAdmin) AdminScreen() else ChatsScreen(onOpen)
             }
         }
     }
