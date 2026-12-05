@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package app.fmessage
 
 import android.content.Context
@@ -14,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -29,6 +30,24 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
 fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_SHORT).show()
+
+/** Место под плавающий док; вне вкладок главного экрана равно нулю */
+val LocalDockSpace = compositionLocalOf { 0.dp }
+
+/** Индикатор загрузки Material 3 Expressive (меняющаяся фигура в контейнере) */
+@Composable
+fun Loading(modifier: Modifier = Modifier.fillMaxWidth().padding(24.dp)) {
+    Box(modifier, Alignment.Center) { ContainedLoadingIndicator() }
+}
+
+/**
+ * Намеренно перекрывает material3.CircularProgressIndicator() без аргументов в файлах пакета
+ * с `import androidx.compose.material3.*`: там показывается новый индикатор загрузки.
+ */
+@Composable
+fun CircularProgressIndicator() {
+    Loading()
+}
 
 /** Клик с плавным нажатием (лёгкое сжатие) */
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
@@ -53,7 +72,7 @@ fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Appear {
         Column(Modifier.padding(top = 16.dp)) {
             Text(
-                title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
             )
             Card(
@@ -66,19 +85,24 @@ fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun IconBadge(icon: ImageVector) {
-    Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), Alignment.Center) {
+    Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp)), Alignment.Center) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 
+/** Строка сегментированного списка: отдельный блок с небольшим зазором */
 @Composable
 fun NavRow(icon: ImageVector, title: String, sub: String?, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = sub?.let { { Text(it) } },
-        leadingContent = { IconBadge(icon) },
-        trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.bounceClick(onClick)
-    )
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).bounceClick(onClick),
+        shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = sub?.let { { Text(it) } },
+            leadingContent = { IconBadge(icon) },
+            trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+    }
 }

@@ -64,8 +64,8 @@ fun buildRows(msgs: List<Msg>): List<ChatItem> {
         if (d != lastDay) { out.add(DayItem(d)); lastDay = d }
         val prev = msgs.getOrNull(i - 1)
         val next = msgs.getOrNull(i + 1)
-        val first = prev == null || prev.from != m.from || dayLabel(prev.at) != d
-        val last = next == null || next.from != m.from || dayLabel(next.at) != d
+        val first = prev == null || prev.from != m.from || prev.gift != null || dayLabel(prev.at) != d
+        val last = next == null || next.from != m.from || next.gift != null || dayLabel(next.at) != d
         out.add(MsgItem(m, first, last))
     }
     return out

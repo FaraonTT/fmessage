@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 
 package app.fmessage
 
@@ -17,7 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,12 +34,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -65,6 +67,7 @@ fun ChatsScreen(onOpen: (String) -> Unit) {
     var list by remember { mutableStateOf<List<ChatPreview>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var dlg by remember { mutableStateOf(false) }
+    val dock = LocalDockSpace.current
     LaunchedEffect(Unit) {
         while (true) {
             runCatching { list = Api.chats(); loaded = true }
@@ -72,30 +75,37 @@ fun ChatsScreen(onOpen: (String) -> Unit) {
         }
     }
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Чаты", fontWeight = FontWeight.Bold) }) },
+        topBar = { TopAppBar(title = { Text("Чаты", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { dlg = true },
                 icon = { Icon(Icons.Outlined.Edit, null) },
-                text = { Text("Новый чат") }
+                text = { Text("Новый чат") },
+                modifier = Modifier.padding(bottom = dock)
             )
         }
     ) { pad ->
-        if (list.isEmpty()) {
+        if (!loaded) {
+            Loading(Modifier.fillMaxSize().padding(pad))
+        } else if (list.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                     Icon(Icons.Outlined.Chat, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
                     Spacer(Modifier.height(12.dp))
-                    Text(if (loaded) "Пока нет чатов" else "Загрузка…", style = MaterialTheme.typography.titleMedium)
-                    if (loaded) Text(
-                        "Нажмите «Новый чат» и введите ник собеседника",
+                    Text("Пока нет чатов", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Нажмите «Новый чат» и введите ник собеседника", textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         } else {
-            LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(bottom = 88.dp)) {
-                items(list, key = { it.peer }) { ChatRow(it, onOpen) }
+            LazyColumn(
+                Modifier.fillMaxSize().padding(pad),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = dock + 88.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+            ) {
+                itemsIndexed(list, key = { _, c -> c.peer }) { i, c -> ChatRow(c, i, list.size, onOpen) }
             }
         }
     }
@@ -103,41 +113,31 @@ fun ChatsScreen(onOpen: (String) -> Unit) {
 }
 
 @Composable
-fun ChatRow(c: ChatPreview, onOpen: (String) -> Unit) {
+fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
     val name = Api.nicks[c.peer] ?: "…"
     val m = c.last
     val mine = m.from == Api.uid
-    Row(
-        Modifier.fillMaxWidth().clickable { onOpen(c.peer) }.padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ChatAvatar(c.peer, name, 54.dp)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    val preview = when {
+        m.gift != null -> "🎁 Подарок"
+        m.image != null && m.body.isEmpty() -> "📷 Фото"
+        else -> m.body
+    }
+    SegmentedListItem(
+        onClick = { onOpen(c.peer) },
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        leadingContent = { ChatAvatar(c.peer, name, 52.dp) },
+        supportingContent = {
+            Text((if (mine) "Вы: " else "") + preview, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailingContent = {
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (mine) Text(
-                    if (m.readAt != null) "✓✓ " else "✓ ", style = MaterialTheme.typography.labelSmall,
-                    color = if (m.readAt != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    listTime(m.at), style = MaterialTheme.typography.labelSmall,
+                    (if (mine) (if (m.readAt != null) "✓✓ " else "✓ ") else "") + listTime(m.at),
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (c.unread > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (mine) Text("Вы: ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                Text(
-                    if (m.image != null && m.body.isEmpty()) "📷 Фото" else m.body, Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
                 if (c.unread > 0) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         if (c.unread > 99) "99+" else "${c.unread}",
                         Modifier.background(MaterialTheme.colorScheme.primary, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -145,8 +145,11 @@ fun ChatRow(c: ChatPreview, onOpen: (String) -> Unit) {
                     )
                 }
             }
+        },
+        content = {
+            Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-    }
+    )
 }
 
 @Composable
@@ -159,7 +162,7 @@ fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
         title = { Text("Новый чат") },
         text = {
             Column {
-                OutlinedTextField(n, { n = it.lowercase().trim() }, label = { Text("Ник собеседника") }, singleLine = true)
+                OutlinedTextField(n, { n = it.lowercase().trim() }, label = { Text("Ник или коллекционное имя") }, singleLine = true)
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
             }
         },
@@ -179,13 +182,55 @@ fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     )
 }
 
+/** Подарок в переписке: карточка по центру с иконкой и стоимостью */
+@Composable
+fun GiftNotice(m: Msg, peerName: String) {
+    val id = m.gift ?: return
+    val mine = m.from == Api.uid
+    val (c1, c2) = giftColors(id)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), Alignment.Center) {
+        Card(
+            shape = RoundedCornerShape(32.dp), modifier = Modifier.width(264.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (mine) "Вы отправили подарок" else "Вам подарок", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(if (mine) "для $peerName" else "от $peerName", style = MaterialTheme.typography.bodySmall, color = muted)
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.size(140.dp).clip(RoundedCornerShape(40.dp)).background(Brush.radialGradient(listOf(c1, c2))),
+                    Alignment.Center
+                ) { GiftIcon(id, 104.dp) }
+                Spacer(Modifier.height(10.dp))
+                Text(Api.giftTitles[id] ?: "Подарок", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "${m.giftPrice} ★ fStars",
+                    Modifier.background(MaterialTheme.colorScheme.primaryContainer, CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                if (m.body.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(m.body, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    timeOf(m.at) + (if (mine) (if (m.readAt != null) " ✓✓" else " ✓") else ""),
+                    style = MaterialTheme.typography.labelSmall, color = muted
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun Bubble(
     m: Msg, first: Boolean, last: Boolean, peerName: String, byId: Map<Long, Msg>,
     onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onImage: (String) -> Unit
 ) {
     val me = m.from == Api.uid
-    val big = 20.dp
+    val big = 22.dp
     val small = 6.dp
     val tail = 4.dp
     val shape = if (me) RoundedCornerShape(
@@ -218,7 +263,7 @@ fun Bubble(
                                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (quoted.image != null && quoted.body.isEmpty()) "Фото" else quoted.body,
+                                if (quoted.gift != null) "Подарок" else if (quoted.image != null && quoted.body.isEmpty()) "Фото" else quoted.body,
                                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -265,6 +310,8 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     val ctx = LocalContext.current
     var msgs by remember { mutableStateOf<List<Msg>>(emptyList()) }
     var pending by remember { mutableStateOf<List<Msg>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     var reply by remember { mutableStateOf<Msg?>(null) }
     var editing by remember { mutableStateOf<Msg?>(null) }
@@ -275,7 +322,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     val all = remember(msgs, pending) { msgs + pending }
     val rows = remember(all) { buildRows(all) }
     val byId = remember(all) { all.associateBy { it.id } }
-    suspend fun load() { runCatching { msgs = Api.thread(peer) } }
+    suspend fun load() { runCatching { msgs = Api.thread(peer); loaded = true } }
     LaunchedEffect(peer) { Api.loadPeer(peer) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -287,6 +334,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     LaunchedEffect(rows.size) { if (rows.isNotEmpty()) st.animateScrollToItem(rows.lastIndex) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sc.launch {
+            uploading = true
             val url = uploadChatImage(ctx, uri)
             if (url == null) toast(ctx, "Не удалось загрузить фото (JPG/PNG/WebP до 10 МБ)")
             else {
@@ -295,6 +343,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                 Api.send(peer, "", r?.id, url)
                 load()
             }
+            uploading = false
         }
     }
     fun send() {
@@ -336,7 +385,8 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (rows.isEmpty()) Text(
+                if (!loaded) Loading(Modifier.fillMaxSize())
+                else if (rows.isEmpty()) Text(
                     "Напишите первое сообщение", Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -359,7 +409,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            is MsgItem -> Bubble(
+                            is MsgItem -> if (r.m.gift != null) GiftNotice(r.m, name) else Bubble(
                                 r.m, r.first, r.last, name, byId,
                                 onReply = { editing = null; reply = r.m },
                                 onEdit = { reply = null; editing = r.m; text = r.m.body },
@@ -372,10 +422,11 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                     }
                 }
             }
+            if (uploading) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp))
             val banner = editing ?: reply
             AnimatedVisibility(visible = banner != null, enter = fadeIn(), exit = fadeOut()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -399,23 +450,25 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                     }) { Icon(Icons.Outlined.Close, "Отмена") }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-                IconButton(onClick = { picker.launch("image/*") }, modifier = Modifier.size(54.dp)) {
-                    Icon(Icons.Outlined.Image, "Прикрепить фото")
-                }
-                TextField(
-                    text, { text = it }, Modifier.weight(1f),
-                    placeholder = { Text("Сообщение") }, maxLines = 5, shape = RoundedCornerShape(26.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            // плавающая панель ввода
+            Surface(
+                shape = RoundedCornerShape(36.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
+                    IconButton(onClick = { picker.launch("image/*") }, enabled = !uploading, modifier = Modifier.size(54.dp)) {
+                        Icon(Icons.Outlined.Image, "Прикрепить фото")
+                    }
+                    TextField(
+                        text, { text = it }, Modifier.weight(1f),
+                        placeholder = { Text("Сообщение") }, maxLines = 5,
+                        colors = TextFieldDefaults.colors(
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent
+                        )
                     )
-                )
-                AnimatedVisibility(visible = text.isNotBlank(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
-                    Row {
-                        Spacer(Modifier.width(8.dp))
+                    AnimatedVisibility(visible = text.isNotBlank(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                         FilledIconButton(modifier = Modifier.size(54.dp), onClick = { send() }) {
                             Icon(Icons.AutoMirrored.Filled.Send, "Отправить")
                         }

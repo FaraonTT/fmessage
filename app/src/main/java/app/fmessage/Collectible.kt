@@ -56,9 +56,14 @@ suspend fun isCollectibleName(name: String?): Boolean {
     return runCatching { Api.rows("collectible_usernames?name=eq.${name.lowercase()}&select=name").length() > 0 }.getOrDefault(false)
 }
 
+/** Коллекционные имена пользователя: показываются в профиле дополнительными под основным */
+suspend fun ownedNames(userId: String): List<String> = runCatching {
+    val a = Api.rows("collectible_usernames?owner_id=eq.$userId&select=name&order=name")
+    List(a.length()) { a.getJSONObject(it).getString("name") }
+}.getOrDefault(emptyList())
+
 /** Коллекционные имена и номера, которыми владеет текущий пользователь */
 suspend fun loadOwned(): Pair<List<String>, List<String>> = runCatching {
-    val n = Api.rows("collectible_usernames?owner_id=eq.${Api.uid}&select=name")
     val m = Api.rows("collectible_numbers?owner_id=eq.${Api.uid}&select=number")
-    List(n.length()) { n.getJSONObject(it).getString("name") } to List(m.length()) { m.getJSONObject(it).getString("number") }
+    ownedNames(Api.uid) to List(m.length()) { m.getJSONObject(it).getString("number") }
 }.getOrDefault(emptyList<String>() to emptyList<String>())

@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.fmessage
 
@@ -68,6 +68,13 @@ fun dateText(iso: String?): String? = iso?.let {
     runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd.MM.yyyy")) }.getOrDefault(it)
 }
 
+fun extraNameLabel(index: Int, hasMain: Boolean): String = when {
+    !hasMain -> "Коллекционное имя пользователя"
+    index == 0 -> "Второе имя пользователя"
+    index == 1 -> "Третье имя пользователя"
+    else -> "${index + 2}-е имя пользователя"
+}
+
 suspend fun uploadMedia(ctx: Context, uri: Uri, kind: String) {
     val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
     val bytes = withContext(Dispatchers.IO) {
@@ -93,6 +100,7 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(false) }
     var chooser by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf("avatar") }
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(tick) {
@@ -105,7 +113,12 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
         gifts = loadGifts(Api.uid)
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) sc.launch { uploadMedia(ctx, uri, kind); tick++ }
+        if (uri != null) sc.launch {
+            uploading = true
+            uploadMedia(ctx, uri, kind)
+            uploading = false
+            tick++
+        }
     }
     BackHandler(enabled = edit) { edit = false }
     val p = pr
@@ -114,23 +127,26 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
             if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Не удалось загрузить профиль")
                 TextButton(onClick = { failed = false; tick++ }) { Text("Повторить") }
-            } else CircularProgressIndicator()
+            } else Loading()
         }
         return
     }
-    AnimatedContent(
-        targetState = edit,
-        transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
-        label = "profile"
-    ) { e ->
-        if (e) EditProfile(
-            p, ch, onClose = { edit = false }, onSaved = { tick++ },
-            pickMusic = { kind = "music"; picker.launch("audio/*") }, onPage = onPage
-        ) else ProfileView(p, ch, gifts, true, cn, onPage) {
-            ActionBtn(Icons.Outlined.PhotoCamera, "Выбрать фото") { chooser = true }
-            ActionBtn(Icons.Outlined.Edit, "Изменить") { edit = true }
-            ActionBtn(Icons.Outlined.Settings, "Настройки профиля", onSettings)
+    Box(Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = edit,
+            transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
+            label = "profile"
+        ) { e ->
+            if (e) EditProfile(
+                p, ch, onClose = { edit = false }, onSaved = { tick++ },
+                pickMusic = { kind = "music"; picker.launch("audio/*") }, onPage = onPage
+            ) else ProfileView(p, ch, gifts, true, cn, onPage) {
+                ActionBtn(Icons.Outlined.PhotoCamera, "Выбрать фото") { chooser = true }
+                ActionBtn(Icons.Outlined.Edit, "Изменить") { edit = true }
+                ActionBtn(Icons.Outlined.Settings, "Настройки профиля", onSettings)
+            }
         }
+        if (uploading) LinearWavyProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(16.dp))
     }
     if (chooser) AlertDialog(
         onDismissRequest = { chooser = false }, title = { Text("Выбрать фото") },
@@ -152,7 +168,7 @@ fun ProfileScreen(onPage: (String) -> Unit, onSettings: () -> Unit) {
 @Composable
 fun RowScope.ActionBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
     FilledTonalButton(
-        onClick, Modifier.weight(1f).height(68.dp), shape = RoundedCornerShape(20.dp),
+        onClick, Modifier.weight(1f).height(72.dp), shape = RoundedCornerShape(24.dp),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -233,11 +249,15 @@ fun ProfileView(
     val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     val nick = p.str("nick") ?: "?"
     val username = p.str("username")
+    val userId = p.str("id")
+    var owned by remember(userId) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(p) { if (userId != null) owned = ownedNames(userId) }
+    val extra = owned.filter { !it.equals(username, ignoreCase = true) }
     var detail by remember { mutableStateOf<UserGift?>(null) }
     var allGifts by remember { mutableStateOf(false) }
     val ring: Brush = if (p.premium) Brush.sweepGradient(listOf(Color(0xFFFFC857), Color(0xFFFF8A5B), Color(0xFFFFC857)))
     else SolidColor(MaterialTheme.colorScheme.background)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp + LocalDockSpace.current)) {
         Box(Modifier.fillMaxWidth().height(200.dp)) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))) {
                 val b = p.str("banner_url")
@@ -278,7 +298,11 @@ fun ProfileView(
                             Text("@$username", style = MaterialTheme.typography.titleMedium.copy(brush = CollectibleBrush), fontWeight = FontWeight.SemiBold)
                         } else Text("@$username", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                } else if (mine) Text("Имя пользователя не задано", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (mine && extra.isEmpty()) Text("Имя пользователя не задано", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (extra.isNotEmpty()) Text(
+                    (if (username != null) "также " else "") + extra.joinToString(", ") { "@$it" },
+                    style = MaterialTheme.typography.bodyMedium.copy(brush = CollectibleBrush), textAlign = TextAlign.Center
+                )
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -303,13 +327,16 @@ fun ProfileView(
         val addr = p.str("address")
         val hrs = hoursText(p.hours)
         val phoneCollectible = phone?.startsWith("+0") == true
-        if (mine || phone != null || username != null || bd != null || about != null || addr != null || hrs != null) Appear {
+        if (mine || phone != null || username != null || extra.isNotEmpty() || bd != null || about != null || addr != null || hrs != null) Appear {
             Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
                 if (mine || phone != null) InfoRow(
                     Icons.Outlined.Phone, "Номер телефона",
                     phone?.let { if (phoneCollectible) prettyPhone(it) else it }, collectible = phoneCollectible
                 )
-                if (mine || username != null) InfoRow(Icons.Outlined.AlternateEmail, "Имя пользователя", username?.let { "@$it" }, collectible = collectibleName)
+                if (username != null || (mine && extra.isEmpty())) InfoRow(Icons.Outlined.AlternateEmail, "Имя пользователя", username?.let { "@$it" }, collectible = collectibleName)
+                extra.forEachIndexed { i, n ->
+                    InfoRow(Icons.Outlined.AlternateEmail, extraNameLabel(i, username != null), "@$n", collectible = true)
+                }
                 if (mine || about != null) InfoRow(Icons.Outlined.Info, "О себе", about)
                 if (mine || bd != null) InfoRow(Icons.Outlined.Cake, "День рождения", bd)
                 if (mine) {
@@ -427,7 +454,10 @@ fun EditProfile(
                             }
                         }
                     }
-                    Text("Нажмите, чтобы подставить, затем «Сохранить»", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Коллекционные имена уже видны в профиле под основным. Нажмите на имя, чтобы сделать его основным, затем «Сохранить»",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
             OutlinedTextField(
@@ -556,7 +586,7 @@ fun EditProfile(
 
             err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
-                enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp),
+                enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp),
                 onClick = {
                     val v = validate()
                     if (v != null) { err = v; toast(ctx, v); return@Button }
@@ -577,7 +607,8 @@ fun EditProfile(
                         if (e == null) { onSaved(); onClose() } else { err = e; toast(ctx, e) }
                     }
                 }
-            ) { Text(if (busy) "Сохраняю…" else "Сохранить") }
+            ) { if (busy) LoadingIndicator(Modifier.size(34.dp)) else Text("Сохранить") }
+            Spacer(Modifier.height(LocalDockSpace.current))
         }
     }
 

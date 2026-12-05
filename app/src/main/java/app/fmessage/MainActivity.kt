@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package app.fmessage
 
 import android.os.Build
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,7 +77,7 @@ fun FTheme(content: @Composable () -> Unit) {
             )
         }
     }
-    MaterialTheme(colorScheme = cs, content = content)
+    MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), content = content)
 }
 
 @Composable
@@ -140,28 +143,42 @@ fun App() {
 
 @Composable
 fun Home(tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit, onLogout: () -> Unit) {
-    Scaffold(bottomBar = {
-        NavigationBar {
-            Tab.values().filter { it != Tab.Admin || isAdmin }.forEach { t ->
-                NavigationBarItem(
-                    selected = tab == t, onClick = { onTab(t) },
-                    icon = { Icon(if (tab == t) t.on else t.off, contentDescription = t.label) },
-                    label = { Text(t.label) }
-                )
+    val dock = 96.dp
+    Scaffold { pad ->
+        Box(Modifier.fillMaxSize()) {
+            CompositionLocalProvider(LocalDockSpace provides dock) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(120)) },
+                    modifier = Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad),
+                    label = "tabs"
+                ) { t ->
+                    when (t) {
+                        Tab.Chats -> ChatsScreen(onOpen)
+                        Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
+                        Tab.Settings -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { SettingsScreen(onPage, onLogout) }
+                        Tab.Admin -> if (isAdmin) Box(Modifier.fillMaxSize().padding(bottom = dock)) { AdminScreen() } else ChatsScreen(onOpen)
+                    }
+                }
             }
-        }
-    }) { pad ->
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(120)) },
-            modifier = Modifier.padding(pad).consumeWindowInsets(pad),
-            label = "tabs"
-        ) { t ->
-            when (t) {
-                Tab.Chats -> ChatsScreen(onOpen)
-                Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
-                Tab.Settings -> SettingsScreen(onPage, onLogout)
-                Tab.Admin -> if (isAdmin) AdminScreen() else ChatsScreen(onOpen)
+            HorizontalFloatingToolbar(
+                expanded = true,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = pad.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset)
+            ) {
+                Tab.values().filter { it != Tab.Admin || isAdmin }.forEach { t ->
+                    val sel = tab == t
+                    ToggleButton(
+                        checked = sel, onCheckedChange = { onTab(t) },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(if (sel) t.on else t.off, contentDescription = t.label)
+                        if (sel) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(t.label, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     }

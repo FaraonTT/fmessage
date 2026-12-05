@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.fmessage
 
@@ -61,11 +61,13 @@ fun AuthScreen(onDone: () -> Unit) {
                     elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                 ) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                             listOf("Вход", "Регистрация").forEachIndexed { i, l ->
-                                SegmentedButton(
-                                    selected = (reg == (i == 1)), onClick = { reg = (i == 1); err = "" },
-                                    shape = SegmentedButtonDefaults.itemShape(i, 2)
+                                ToggleButton(
+                                    checked = reg == (i == 1), onCheckedChange = { reg = (i == 1); err = "" },
+                                    shapes = if (i == 0) ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    else ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                                    modifier = Modifier.weight(1f)
                                 ) { Text(l) }
                             }
                         }
@@ -105,9 +107,9 @@ fun AuthScreen(onDone: () -> Unit) {
                                     if (e == null) onDone() else err = e
                                 }
                             },
-                            enabled = !busy, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)
+                            enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp)
                         ) {
-                            if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = c.onPrimary)
+                            if (busy) LoadingIndicator(Modifier.size(34.dp))
                             else Text(if (reg) "Создать аккаунт" else "Войти", style = MaterialTheme.typography.titleMedium)
                         }
                     }

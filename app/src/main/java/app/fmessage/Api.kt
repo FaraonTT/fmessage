@@ -18,7 +18,8 @@ import org.json.JSONObject
 
 data class Msg(
     val id: Long, val from: String, val to: String, val body: String, val at: String,
-    val readAt: String? = null, val replyTo: Long? = null, val image: String? = null, val edited: Boolean = false
+    val readAt: String? = null, val replyTo: Long? = null, val image: String? = null, val edited: Boolean = false,
+    val gift: String? = null, val giftPrice: Int = 0
 )
 
 data class ChatPreview(val peer: String, val last: Msg, val unread: Int)
@@ -34,7 +35,7 @@ class Profile(private val j: JSONObject) {
 object Api {
     const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
     const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
-    private const val MSG_COLS = "id,sender,receiver,body,created_at,read_at,reply_to,image_url,edited_at"
+    private const val MSG_COLS = "id,sender,receiver,body,created_at,read_at,reply_to,image_url,edited_at,gift_id,gift_price"
     private val http = OkHttpClient()
     private lateinit var p: SharedPreferences
     var token = ""
@@ -44,6 +45,7 @@ object Api {
     var devId = ""
     val nicks = mutableStateMapOf<String, String>()
     val avatars = mutableStateMapOf<String, String?>()
+    val giftTitles = mutableStateMapOf<String, String>()
     var theme by mutableStateOf("system")
     var dynamic by mutableStateOf(true)
     var accent by mutableStateOf("violet")
@@ -80,7 +82,7 @@ object Api {
         if (auth && token.isNotEmpty()) b.header("Authorization", "Bearer $token")
         extra.forEach { (k, v) -> b.header(k, v) }
         b.method(m, if (m == "GET") null else (body?.toString() ?: "").toRequestBody("application/json".toMediaType()))
-        return http.newCall(b.build()).execute().use { it.code to (it.body?.string() ?: "") }
+        return http.newCall(b.build()).execute().use { it.code to it.body.string() }
     }
 
     private fun call(m: String, path: String, body: JSONObject? = null, extra: Map<String, String> = emptyMap()): Pair<Int, String> {
@@ -193,7 +195,9 @@ object Api {
                 if (o.isNull("read_at")) null else o.getString("read_at"),
                 if (o.isNull("reply_to")) null else o.getLong("reply_to"),
                 if (o.isNull("image_url")) null else o.getString("image_url"),
-                !o.isNull("edited_at")
+                !o.isNull("edited_at"),
+                if (o.isNull("gift_id")) null else o.getString("gift_id"),
+                o.optInt("gift_price")
             )
         }
     }
@@ -204,9 +208,25 @@ object Api {
         avatars[id] = if (o.isNull("avatar_url")) null else o.getString("avatar_url")
     }
 
-    suspend fun findUser(n: String): String? = withContext(Dispatchers.IO) {
-        val a = JSONArray(call("GET", "/rest/v1/profiles?nick=eq.$n&select=id,nick,avatar_url").second)
-        if (a.length() == 0) null else a.getJSONObject(0).also { remember(it) }.getString("id")
+    private fun firstRow(path: String): JSONObject? {
+        val a = JSONArray(call("GET", path).second)
+        return if (a.length() == 0) null else a.getJSONObject(0)
+    }
+
+    /** Поиск по нику или коллекционному имени */
+    suspend fun findUser(input: String): String? = withContext(Dispatchers.IO) {
+        val n = input.trim().removePrefix("@").lowercase()
+        if (!Regex("^[a-z0-9_]{3,20}$").matches(n)) return@withContext null
+        val byNick = firstRow("/rest/v1/profiles?nick=eq.$n&select=id,nick,avatar_url")
+        if (byNick != null) {
+            remember(byNick)
+            return@withContext byNick.getString("id")
+        }
+        val owned = firstRow("/rest/v1/collectible_usernames?name=eq.$n&select=owner_id")
+        if (owned == null || owned.isNull("owner_id")) return@withContext null
+        val id = owned.getString("owner_id")
+        loadPeer(id)
+        id
     }
 
     /** Подгружает ник и аватарку собеседника (например, когда чат открыт из чужого профиля) */
@@ -238,7 +258,12 @@ object Api {
 
     suspend fun thread(peer: String): List<Msg> = withContext(Dispatchers.IO) {
         val q = "or=(and(sender.eq.$uid,receiver.eq.$peer),and(sender.eq.$peer,receiver.eq.$uid))"
-        parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=$MSG_COLS").second).reversed()
+        val list = parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=$MSG_COLS").second).reversed()
+        if (list.any { it.gift != null && it.gift !in giftTitles }) runCatching {
+            val a = JSONArray(call("GET", "/rest/v1/gifts?select=id,title").second)
+            for (i in 0 until a.length()) giftTitles[a.getJSONObject(i).getString("id")] = a.getJSONObject(i).getString("title")
+        }
+        list
     }
 
     suspend fun send(peer: String, text: String, replyTo: Long? = null, image: String? = null): Boolean = withContext(Dispatchers.IO) {
