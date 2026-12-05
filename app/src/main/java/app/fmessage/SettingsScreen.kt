@@ -24,7 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.imageLoader
+import coil3.imageLoader
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.OffsetDateTime

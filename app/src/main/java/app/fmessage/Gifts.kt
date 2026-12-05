@@ -43,10 +43,10 @@ fun VoidStar(modifier: Modifier = Modifier) {
         val k = r * 0.16f
         val path = Path().apply {
             moveTo(cx, cy - r)
-            quadraticBezierTo(cx + k, cy - k, cx + r, cy)
-            quadraticBezierTo(cx + k, cy + k, cx, cy + r)
-            quadraticBezierTo(cx - k, cy + k, cx - r, cy)
-            quadraticBezierTo(cx - k, cy - k, cx, cy - r)
+            quadraticTo(cx + k, cy - k, cx + r, cy)
+            quadraticTo(cx + k, cy + k, cx, cy + r)
+            quadraticTo(cx - k, cy + k, cx - r, cy)
+            quadraticTo(cx - k, cy - k, cx, cy - r)
             close()
         }
         val fill = Brush.radialGradient(

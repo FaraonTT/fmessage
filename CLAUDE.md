@@ -33,25 +33,24 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 Ключ для клиента (publishable, лежит в `Api.kt`): `sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f`. `service_role` в проекте не используется и никогда не пишется в код.
 
-## Стек и версии
+## Стек и версии (обновлены 2026-12-05)
 
 | Компонент | Версия |
 |---|---|
-| Android Gradle Plugin | 8.7.3 |
-| Kotlin | 2.0.21 |
-| Kotlin Compose compiler plugin (`org.jetbrains.kotlin.plugin.compose`) | 2.0.21 |
-| Gradle (в CI) | 8.9 |
+| Android Gradle Plugin (со встроенным Kotlin) | 9.5.3 |
+| Kotlin / Compose compiler plugin (`org.jetbrains.kotlin.plugin.compose`) | 2.5.0 |
+| Gradle (в CI) | 9.9.3 |
 | JDK (в CI) | 17 (Temurin) |
-| compileSdk / targetSdk / minSdk | 35 / 35 / 26 |
+| compileSdk / targetSdk / minSdk | 37.1 / 35 / 26 |
 | applicationId / namespace | `app.fmessage` |
-| Compose BOM | 2024.09.03 |
-| `androidx.compose.material3:material3` | по BOM (база 1.3.x) |
-| `androidx.compose.material:material-icons-extended` | по BOM |
-| `androidx.compose.ui:ui` | по BOM |
-| `androidx.activity:activity-compose` | 1.9.3 |
-| `com.squareup.okhttp3:okhttp` | 4.12.0 |
-| `io.coil-kt:coil-compose` | 2.7.0 |
-| GitHub Actions | `actions/checkout@v4`, `actions/setup-java@v4`, `gradle/actions/setup-gradle@v4`, `actions/upload-artifact@v4`, `softprops/action-gh-release@v2` |
+| Compose BOM | 2026.11.01 |
+| `androidx.compose.material3:material3` | по BOM (1.5.0) |
+| `androidx.compose.material:material-icons-extended` | по BOM (1.7.8) |
+| `androidx.compose.ui:ui` | по BOM (1.13.0) |
+| `androidx.activity:activity-compose` | 1.13.0 |
+| `com.squareup.okhttp3:okhttp` | 5.5.1 |
+| `io.coil-kt.coil3:coil-compose` и `coil-network-okhttp` | 3.6.3 |
+| GitHub Actions | `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`, `softprops/action-gh-release@v3` |
 | Бэкенд | Supabase (Auth, PostgREST, Storage, Postgres) |
 
 Без Supabase SDK: всё работает через OkHttp + `org.json` (Android). Реальное время — опрос раз в 2–3 секунды.
@@ -99,11 +98,13 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - Коллекционные номера `+0...` могут быть короче 5 цифр (`+0000`); обычные — 5–15 цифр и не начинаются с `+0`.
 - Имя пользователя (`username`) 4–16 символов, ник для входа (`nick`) — другое поле (3–20).
 - Вложенные `Scaffold`: внешний `Home` передаёт `consumeWindowInsets(pad)`, иначе двойные отступы.
-- Иконки Material из `material-icons-extended`, некоторые имена не проверялись компиляцией (`AdminPanelSettings`, `AlternateEmail`, `Tag`, `WorkspacePremium`, `SupportAgent`, `Campaign`, `CardGiftcard`, `QuestionAnswer`); при ошибке «Unresolved reference» заменить иконку.
+- Иконки Material берутся из `material-icons-extended`; при ошибке «Unresolved reference» заменить иконку.
 - Фото чатов лежат в публичном bucket: любой, у кого есть ссылка, видит картинку.
-- `versionName` в сборке пока `1.1` (не повышался с релиза 1.1, хотя функции уже 1.6).
+- AGP 9: Kotlin встроен, плагин `org.jetbrains.kotlin.android` и блок `kotlinOptions` не добавлять.
+- Coil 3: пакет `coil3.*`; без `coil-network-okhttp` картинки по URL не загружаются.
+- Compose 1.13 требует compileSdk 37.1. `targetSdk` оставлен 35: его повышение меняет поведение приложения и требует проверки на устройстве.
 
-## Конфиги (копия состояния на момент версии 1.6; источник правды — сами файлы)
+## Конфиги (копия состояния на момент версии 1.7; источник правды — сами файлы)
 
 ### `settings.gradle.kts`
 ```kotlin
@@ -127,9 +128,8 @@ include(":app")
 ### `build.gradle.kts` (корень)
 ```kotlin
 plugins {
-    id("com.android.application") version "8.7.3" apply false
-    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+    id("com.android.application") version "9.5.3" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
 }
 ```
 
@@ -144,36 +144,37 @@ kotlin.code.style=official
 ```kotlin
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "app.fmessage"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     defaultConfig {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.7"
     }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.09.03"))
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 }
 ```
 
@@ -190,21 +191,22 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: 8.9
+          gradle-version: '9.9.3'
+          cache-provider: basic
       - run: gradle assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk fMessage.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fMessage-apk
           path: fMessage.apk
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: build-${{ github.run_number }}
           name: fMessage build ${{ github.run_number }}
