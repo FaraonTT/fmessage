@@ -2,12 +2,19 @@
 
 package app.fmessage
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,7 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class Accent(val light: Long, val dark: Long, val cLight: Long, val cDark: Long)
 
@@ -49,8 +60,32 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(this)
+        Prefs.init(this)
+        openFrom(intent)
         enableEdgeToEdge()
         setContent { FTheme { App() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppState.visible = true
+    }
+
+    override fun onStop() {
+        AppState.visible = false
+        super.onStop()
+    }
+
+    /** Нажатие на уведомление; значение проверяется, так как activity доступна другим приложениям */
+    private fun openFrom(i: Intent?) {
+        val id = i?.getStringExtra("peer") ?: return
+        i.removeExtra("peer")
+        if (runCatching { java.util.UUID.fromString(id) }.isSuccess) NavRequest.peer = id
     }
 }
 
@@ -62,7 +97,7 @@ fun FTheme(content: @Composable () -> Unit) {
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    val cs = when {
+    val base = when {
         Api.dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
         else -> {
             val a = accents[Api.accent] ?: accents.getValue("violet")
@@ -77,25 +112,62 @@ fun FTheme(content: @Composable () -> Unit) {
             )
         }
     }
-    MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), content = content)
+    val cs = if (dark && Prefs.amoled) base.copy(background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black)
+    else base
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.textScale)) {
+        MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), content = content)
+    }
 }
 
 @Composable
 fun App() {
+    val ctx = LocalContext.current
+    val sc = rememberCoroutineScope()
     var logged by remember { mutableStateOf(Api.token.isNotEmpty()) }
     var tab by remember { mutableStateOf(Tab.Chats) }
     var peer by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableStateOf<String?>(null) }
     var viewUser by remember { mutableStateOf<String?>(null) }
     var isAdmin by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { NotifyService.sync(ctx) }
     LaunchedEffect(logged) {
         if (logged) {
             Api.registerDevice()
+            if (Api.token.isEmpty()) return@LaunchedEffect
+            NotifyService.sync(ctx)
+            if (Prefs.notify && Build.VERSION.SDK_INT >= 33 &&
+                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             // Админ-вкладка только для void_fworld; права также проверяет сервер (is_admin())
             isAdmin = Api.nick == "void_fworld" && runCatching {
                 Api.rows("profiles?id=eq.${Api.uid}&select=is_admin").getJSONObject(0).getBoolean("is_admin")
             }.getOrDefault(false)
+            while (true) {
+                delay(15000)
+                if (Api.revoked()) Api.logout()
+            }
         } else isAdmin = false
+    }
+    // выход: по кнопке, при отзыве сеанса или удалении аккаунта
+    LaunchedEffect(Api.sessionEnds) {
+        if (logged && Api.token.isEmpty()) {
+            logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null
+            NotifyService.sync(ctx)
+            Notifier.cancelAll(ctx)
+        }
+    }
+    LaunchedEffect(NavRequest.peer, logged) {
+        val r = NavRequest.peer
+        if (r != null && logged) {
+            peer = r; viewUser = null; page = null
+            NavRequest.peer = null
+        }
+    }
+    LaunchedEffect(Prefs.secure) {
+        val w = (ctx as? Activity)?.window
+        if (Prefs.secure) w?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else w?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (!logged) {
@@ -133,7 +205,7 @@ fun App() {
                     k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
                     else -> Home(
                         tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
-                        onLogout = { Api.logout(); logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null; isAdmin = false }
+                        onLogout = { sc.launch { Api.signOut() } }
                     )
                 }
             }

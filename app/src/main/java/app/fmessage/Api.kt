@@ -49,9 +49,12 @@ object Api {
     var theme by mutableStateOf("system")
     var dynamic by mutableStateOf(true)
     var accent by mutableStateOf("violet")
+    /** растёт при каждом выходе: экран следит за этим, даже если выход случился в фоне */
+    var sessionEnds by mutableStateOf(0)
 
     fun init(c: Context) {
-        p = c.getSharedPreferences("s", 0)
+        if (::p.isInitialized) return
+        p = c.applicationContext.getSharedPreferences("s", 0)
         token = p.getString("t", "")!!
         refresh = p.getString("r", "")!!
         uid = p.getString("u", "")!!
@@ -75,6 +78,7 @@ object Api {
         token = ""; refresh = ""; uid = ""; nick = ""; devId = ""
         nicks.clear(); avatars.clear()
         save(); p.edit().remove("dev").apply()
+        sessionEnds++
     }
 
     private fun req(m: String, path: String, body: JSONObject?, auth: Boolean, extra: Map<String, String>): Pair<Int, String> {
@@ -86,14 +90,21 @@ object Api {
     }
 
     private fun call(m: String, path: String, body: JSONObject? = null, extra: Map<String, String> = emptyMap()): Pair<Int, String> {
+        val used = token
         var r = req(m, path, body, true, extra)
-        if (r.first == 401 && refresh.isNotEmpty() && doRefresh()) r = req(m, path, body, true, extra)
+        if (r.first == 401 && refresh.isNotEmpty() && doRefresh(used)) r = req(m, path, body, true, extra)
         return r
     }
 
-    private fun doRefresh(): Boolean {
+    // экран и фоновая служба могут обновлять токен одновременно, а refresh-токен одноразовый
+    @Synchronized
+    private fun doRefresh(used: String): Boolean {
+        if (token != used) return token.isNotEmpty()
         val r = req("POST", "/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", refresh), false, emptyMap())
-        if (r.first !in 200..299) return false
+        if (r.first !in 200..299) {
+            if (r.first in 400..403) logout()
+            return false
+        }
         val j = JSONObject(r.second)
         token = j.getString("access_token"); refresh = j.getString("refresh_token"); save()
         return true
@@ -133,6 +144,45 @@ object Api {
             val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw)
             session(req("POST", "/auth/v1/token?grant_type=password", body, false, emptyMap()), n)
         } catch (e: Exception) { "Нет сети" }
+    }
+
+    // ---- аккаунт и сеансы ----
+    suspend fun changePassword(pw: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = call("PUT", "/auth/v1/user", JSONObject().put("password", pw))
+            if (r.first in 200..299) null else err(r.second).ifEmpty { "Ошибка ${r.first}" }
+        } catch (e: Exception) { "Нет сети" }
+    }
+
+    /** Отзывает все сеансы, кроме текущего */
+    suspend fun endOtherSessions(): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = call("POST", "/auth/v1/logout?scope=others")
+            if (r.first !in 200..299) err(r.second).ifEmpty { "Ошибка ${r.first}" }
+            else {
+                if (devId.isNotEmpty()) call("DELETE", "/rest/v1/devices?id=neq.$devId")
+                null
+            }
+        } catch (e: Exception) { "Нет сети" }
+    }
+
+    /** Выход по кнопке: убирает устройство из списка и отзывает сеанс; локально выходит в любом случае */
+    suspend fun signOut() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (devId.isNotEmpty()) call("DELETE", "/rest/v1/devices?id=eq.$devId")
+                call("POST", "/auth/v1/logout?scope=local")
+            }
+        }
+        logout()
+    }
+
+    /** true, если это устройство удалили из списка с другого телефона */
+    suspend fun revoked(): Boolean {
+        val id = devId
+        if (id.isEmpty()) return false
+        val r = rest("GET", "devices?id=eq.$id&select=id")
+        return r.first == 200 && r.second.trim() == "[]" && id == devId
     }
 
     // ---- общий REST-доступ для экранов ----
@@ -175,7 +225,9 @@ object Api {
 
     suspend fun registerDevice() {
         runCatching {
-            if (devId.isNotEmpty()) {
+            if (revoked()) {
+                logout()
+            } else if (devId.isNotEmpty()) {
                 rest("PATCH", "devices?id=eq.$devId", JSONObject().put("last_seen", java.time.Instant.now().toString()), "return=minimal")
             } else {
                 val r = rest("POST", "devices", JSONObject().put("name", Build.MODEL).put("platform", "Android ${Build.VERSION.RELEASE}"), "return=representation")
@@ -200,6 +252,13 @@ object Api {
                 o.optInt("gift_price")
             )
         }
+    }
+
+    /** GET, который при неудаче бросает исключение с понятным текстом */
+    private fun fetch(path: String): String {
+        val r = try { call("GET", path) } catch (e: Exception) { throw Exception("Нет сети") }
+        problem(r)?.let { throw Exception(it) }
+        return r.second
     }
 
     private fun remember(o: JSONObject) {
@@ -239,18 +298,25 @@ object Api {
         }
     }
 
+    /** До какого сообщения прочитан каждый чат (нужно, когда отчёты о прочтении выключены) */
+    private fun readMarks(): Map<String, Long> = runCatching {
+        val a = JSONArray(call("GET", "/rest/v1/chat_reads?select=peer_id,last_id").second)
+        (0 until a.length()).associate { a.getJSONObject(it).getString("peer_id") to a.getJSONObject(it).getLong("last_id") }
+    }.getOrDefault(emptyMap())
+
     suspend fun chats(): List<ChatPreview> = withContext(Dispatchers.IO) {
-        val r = call("GET", "/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&select=$MSG_COLS")
+        val list = parse(fetch("/rest/v1/messages?or=(sender.eq.$uid,receiver.eq.$uid)&order=id.desc&limit=500&select=$MSG_COLS"))
+        val reads = readMarks()
         val last = LinkedHashMap<String, Msg>()
         val unread = HashMap<String, Int>()
-        parse(r.second).forEach {
+        list.forEach {
             val peer = if (it.from == uid) it.to else it.from
             if (peer !in last) last[peer] = it
-            if (it.to == uid && it.readAt == null) unread[peer] = (unread[peer] ?: 0) + 1
+            if (it.to == uid && it.readAt == null && it.id > (reads[peer] ?: 0L)) unread[peer] = (unread[peer] ?: 0) + 1
         }
         val miss = last.keys.filter { it !in avatars || it !in nicks }
         if (miss.isNotEmpty()) {
-            val a = JSONArray(call("GET", "/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick,avatar_url").second)
+            val a = JSONArray(fetch("/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick,avatar_url"))
             for (i in 0 until a.length()) remember(a.getJSONObject(i))
         }
         last.map { ChatPreview(it.key, it.value, unread[it.key] ?: 0) }
@@ -258,12 +324,23 @@ object Api {
 
     suspend fun thread(peer: String): List<Msg> = withContext(Dispatchers.IO) {
         val q = "or=(and(sender.eq.$uid,receiver.eq.$peer),and(sender.eq.$peer,receiver.eq.$uid))"
-        val list = parse(call("GET", "/rest/v1/messages?$q&order=id.desc&limit=300&select=$MSG_COLS").second).reversed()
+        val list = parse(fetch("/rest/v1/messages?$q&order=id.desc&limit=300&select=$MSG_COLS")).reversed()
         if (list.any { it.gift != null && it.gift !in giftTitles }) runCatching {
             val a = JSONArray(call("GET", "/rest/v1/gifts?select=id,title").second)
             for (i in 0 until a.length()) giftTitles[a.getJSONObject(i).getString("id")] = a.getJSONObject(i).getString("title")
         }
         list
+    }
+
+    /** Входящие новее after; null при ошибке */
+    suspend fun incoming(after: Long): List<Msg>? = withContext(Dispatchers.IO) {
+        runCatching { parse(fetch("/rest/v1/messages?receiver=eq.$uid&id=gt.$after&order=id.asc&limit=50&select=$MSG_COLS")) }.getOrNull()
+    }
+
+    suspend fun lastIncomingId(): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            parse(fetch("/rest/v1/messages?receiver=eq.$uid&order=id.desc&limit=1&select=$MSG_COLS")).firstOrNull()?.id ?: 0L
+        }.getOrNull()
     }
 
     suspend fun send(peer: String, text: String, replyTo: Long? = null, image: String? = null): Boolean = withContext(Dispatchers.IO) {
@@ -280,4 +357,15 @@ object Api {
     suspend fun editMessage(id: Long, text: String) = rest("POST", "rpc/edit_message", JSONObject().put("p_id", id).put("p_body", text))
 
     suspend fun deleteMessage(id: Long) = rest("DELETE", "messages?id=eq.$id", null, "return=minimal")
+
+    // ---- чёрный список ----
+    suspend fun blocked(): List<String> = runCatching {
+        val a = rows("blocked_users?select=blocked_id&order=created_at")
+        List(a.length()) { a.getJSONObject(it).getString("blocked_id") }
+    }.getOrDefault(emptyList())
+
+    suspend fun setBlocked(id: String, on: Boolean): String? = problem(
+        if (on) rest("POST", "blocked_users", JSONObject().put("blocked_id", id), "return=minimal")
+        else rest("DELETE", "blocked_users?blocked_id=eq.$id", null, "return=minimal")
+    )
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.9"
+        versionCode = 6
+        versionName = "2.0"
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -3,7 +3,10 @@
 package app.fmessage
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,10 +24,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
@@ -41,6 +47,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,12 +57,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.time.OffsetDateTime
+
+/** Уменьшает JPEG до 1600 точек по длинной стороне (ImageDecoder сам учитывает поворот) */
+private fun shrinkJpeg(ctx: Context, uri: Uri): ByteArray? {
+    if (Build.VERSION.SDK_INT < 28) return null
+    return runCatching {
+        val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
+            val w = info.size.width
+            val h = info.size.height
+            val m = maxOf(w, h)
+            if (m > 1600) decoder.setTargetSize(maxOf(1, w * 1600 / m), maxOf(1, h * 1600 / m))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        out.toByteArray()
+    }.getOrNull()
+}
 
 suspend fun uploadChatImage(ctx: Context, uri: Uri): String? {
     val mime = ctx.contentResolver.getType(uri) ?: return null
     val bytes = withContext(Dispatchers.IO) {
-        runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        (if (Prefs.compress && mime == "image/jpeg") shrinkJpeg(ctx, uri) else null)
+            ?: runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
     } ?: return null
     if (bytes.size > 10 * 1024 * 1024) return null
     val ext = mime.substringAfter('/').replace("jpeg", "jpg")
@@ -66,11 +92,12 @@ suspend fun uploadChatImage(ctx: Context, uri: Uri): String? {
 fun ChatsScreen(onOpen: (String) -> Unit) {
     var list by remember { mutableStateOf<List<ChatPreview>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var dlg by remember { mutableStateOf(false) }
     val dock = LocalDockSpace.current
     LaunchedEffect(Unit) {
         while (true) {
-            runCatching { list = Api.chats(); loaded = true }
+            runCatching { list = Api.chats(); loaded = true; error = null }.onFailure { error = it.message ?: "Ошибка" }
             delay(3000)
         }
     }
@@ -86,7 +113,9 @@ fun ChatsScreen(onOpen: (String) -> Unit) {
         }
     ) { pad ->
         if (!loaded) {
-            Loading(Modifier.fillMaxSize().padding(pad))
+            val e = error
+            if (e == null) Loading(Modifier.fillMaxSize().padding(pad))
+            else LoadError("Не удалось загрузить чаты", e, Modifier.fillMaxSize().padding(pad))
         } else if (list.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
@@ -110,6 +139,17 @@ fun ChatsScreen(onOpen: (String) -> Unit) {
         }
     }
     if (dlg) NewChatDialog(onDismiss = { dlg = false }, onOpen = { dlg = false; onOpen(it) })
+}
+
+@Composable
+fun LoadError(title: String, detail: String, modifier: Modifier) {
+    Box(modifier, Alignment.Center) {
+        Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(detail, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+            Text("Пробую снова…", style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable
@@ -147,7 +187,7 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
             }
         },
         content = {
-            Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name + if (c.peer in Prefs.muted) " 🔕" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     )
 }
@@ -243,6 +283,7 @@ fun Bubble(
     val img = m.image
     val quoted = m.replyTo?.let { byId[it] }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+    var reveal by remember(img) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth().padding(top = if (first) 6.dp else 0.dp),
         contentAlignment = if (me) Alignment.CenterEnd else Alignment.CenterStart
@@ -268,12 +309,14 @@ fun Bubble(
                             )
                         }
                     }
-                    if (img != null) AsyncImage(
-                        img, null,
-                        Modifier.padding(bottom = 4.dp).widthIn(max = 280.dp).heightIn(max = 320.dp)
-                            .clip(RoundedCornerShape(14.dp)).clickable { onImage(img) },
-                        contentScale = ContentScale.Fit
-                    )
+                    if (img != null) {
+                        if (Prefs.autoMedia || reveal) AsyncImage(
+                            img, null,
+                            Modifier.padding(bottom = 4.dp).widthIn(max = 280.dp).heightIn(max = 320.dp)
+                                .clip(RoundedCornerShape(14.dp)).clickable { onImage(img) },
+                            contentScale = ContentScale.Fit
+                        ) else OutlinedButton(onClick = { reveal = true }) { Text("📷 Загрузить фото") }
+                    }
                     if (m.body.isNotEmpty()) Text(m.body, style = MaterialTheme.typography.bodyLarge)
                     Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                         if (m.edited) Text("изменено ", style = MaterialTheme.typography.labelSmall, color = muted)
@@ -311,26 +354,41 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     var msgs by remember { mutableStateOf<List<Msg>>(emptyList()) }
     var pending by remember { mutableStateOf<List<Msg>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     var reply by remember { mutableStateOf<Msg?>(null) }
     var editing by remember { mutableStateOf<Msg?>(null) }
     var viewer by remember { mutableStateOf<String?>(null) }
+    var more by remember { mutableStateOf(false) }
+    var blocked by remember { mutableStateOf(false) }
+    var marked by remember { mutableStateOf(0L) }
     val st = rememberLazyListState()
     val sc = rememberCoroutineScope()
     val name = Api.nicks[peer] ?: ""
     val all = remember(msgs, pending) { msgs + pending }
     val rows = remember(all) { buildRows(all) }
     val byId = remember(all) { all.associateBy { it.id } }
-    suspend fun load() { runCatching { msgs = Api.thread(peer); loaded = true } }
-    LaunchedEffect(peer) { Api.loadPeer(peer) }
+    suspend fun load() { runCatching { msgs = Api.thread(peer); loaded = true; error = null }.onFailure { error = it.message ?: "Ошибка" } }
+    DisposableEffect(peer) {
+        AppState.openPeer = peer
+        onDispose { if (AppState.openPeer == peer) AppState.openPeer = null }
+    }
+    LaunchedEffect(peer) { Api.loadPeer(peer); blocked = peer in Api.blocked() }
     LaunchedEffect(Unit) {
         while (true) {
             load()
+            // прочитанным отмечаем только то, что пользователь действительно видит
+            val newest = msgs.lastOrNull { it.to == Api.uid && it.readAt == null }?.id
+            if (AppState.visible && newest != null && newest != marked) {
+                Api.markRead(peer)
+                marked = newest
+                Notifier.cancel(ctx, peer)
+            }
             delay(2000)
         }
     }
-    LaunchedEffect(msgs) { if (msgs.any { it.to == Api.uid && it.readAt == null }) Api.markRead(peer) }
+    LaunchedEffect(peer) { Notifier.cancel(ctx, peer) }
     LaunchedEffect(rows.size) { if (rows.isNotEmpty()) st.animateScrollToItem(rows.lastIndex) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sc.launch {
@@ -340,7 +398,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
             else {
                 val r = reply
                 reply = null
-                Api.send(peer, "", r?.id, url)
+                if (!Api.send(peer, "", r?.id, url)) toast(ctx, "Не отправлено")
                 load()
             }
             uploading = false
@@ -375,18 +433,45 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text("профиль", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (blocked) "в чёрном списке" else "профиль",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } },
+                actions = {
+                    Box {
+                        IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, "Меню чата") }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (peer in Prefs.muted) "Включить уведомления" else "Без уведомлений") },
+                                onClick = { more = false; Prefs.toggleMute(peer) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (blocked) "Разблокировать" else "Заблокировать") },
+                                onClick = {
+                                    more = false
+                                    sc.launch {
+                                        val e = Api.setBlocked(peer, !blocked)
+                                        if (e != null) toast(ctx, e) else blocked = !blocked
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
             )
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (!loaded) Loading(Modifier.fillMaxSize())
-                else if (rows.isEmpty()) Text(
+                val problem = error
+                if (!loaded) {
+                    if (problem == null) Loading(Modifier.fillMaxSize())
+                    else LoadError("Не удалось загрузить переписку", problem, Modifier.fillMaxSize())
+                } else if (rows.isEmpty()) Text(
                     "Напишите первое сообщение", Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -461,7 +546,10 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                     }
                     TextField(
                         text, { text = it }, Modifier.weight(1f),
-                        placeholder = { Text("Сообщение") }, maxLines = 5,
+                        placeholder = { Text("Сообщение") },
+                        singleLine = Prefs.enterSends, maxLines = if (Prefs.enterSends) 1 else 5,
+                        keyboardOptions = KeyboardOptions(imeAction = if (Prefs.enterSends) ImeAction.Send else ImeAction.Default),
+                        keyboardActions = KeyboardActions(onSend = { send() }),
                         colors = TextFieldDefaults.colors(
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
