@@ -18,6 +18,15 @@ jobs:
         with:
           gradle-version: '9.9.3'
           cache-provider: basic
+      - name: Copy app icons from logo/
+        run: |
+          d=app/src/main/res/drawable-nodpi
+          mkdir -p $d
+          cp logo/new.jpg $d/icon_new.jpg
+          cp logo/new-pixel.jpg $d/icon_new_pixel.jpg
+          cp logo/default.jpg $d/icon_default.jpg
+          cp logo/def-pixel.jpg $d/icon_def_pixel.jpg
+          cp logo/new-corrupted.jpg $d/icon_new_corrupted.jpg
       - run: gradle assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk fMessage.apk
       - uses: actions/upload-artifact@v7

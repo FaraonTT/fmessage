@@ -35,6 +35,7 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
     val ctx = LocalContext.current
     var s by remember { mutableStateOf(JSONObject()) }
     var dlg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { enforceIconAccess(ctx) }
     LaunchedEffect(Unit) {
         runCatching { s = Api.rows("user_settings?user_id=eq.${Api.uid}&select=*").getJSONObject(0) }
     }
@@ -54,6 +55,7 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
         )
         Section("Основное") {
             NavRow(Icons.Outlined.Palette, "Кастомизация", "Тема и цвета") { dlg = "look" }
+            NavRow(Icons.Outlined.Apps, "Иконка приложения", "Значок на рабочем столе") { dlg = "icon" }
             NavRow(Icons.Outlined.Lock, "Конфиденциальность", "Кто видит ваши данные") { dlg = "privacy" }
             NavRow(Icons.Outlined.Notifications, "Уведомления", null) { dlg = "notif" }
             NavRow(Icons.Outlined.Storage, "Данные и память", null) { dlg = "data" }
@@ -117,6 +119,7 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
             },
             confirmButton = { TextButton(onClick = close) { Text("Готово") } }
         )
+        "icon" -> IconDialog(close)
         "devices" -> DevicesDialog(close)
         "support" -> SupportDialog(close)
     }
@@ -308,6 +311,12 @@ fun PremiumPage() {
         ListItem(
             headlineContent = { Text("Часы работы") }, supportingContent = { Text("График п–дней недели и время в профиле") },
             leadingContent = { IconBadge(Icons.Outlined.Schedule) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+    }
+    Section("Эксклюзив") {
+        ListItem(
+            headlineContent = { Text("Иконка Exclusive Edition") }, supportingContent = { Text("Настройки → Иконка приложения") },
+            leadingContent = { IconBadge(Icons.Outlined.Apps) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
     }
     Section("Как получить") {

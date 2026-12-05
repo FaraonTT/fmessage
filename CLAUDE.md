@@ -69,7 +69,8 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 | `Collectible.kt` | Градиент и значок коллекционных, `prettyPhone`, `isCollectibleName`, `loadOwned` |
 | `SettingsScreen.kt` | Настройки, диалоги, страницы fPremium / fStars / FAQ (`PageHost`) |
 | `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog` |
-| `Ui.kt` | `Appear`, `bounceClick`, `Section`, `NavRow`, `IconBadge`, `toast` |
+| `Ui.kt` | `Appear`, `bounceClick`, `Section`, `NavRow`, `IconBadge`, `toast`, `Loading`, `LocalDockSpace` |
+| `AppIcon.kt` | Варианты значка приложения, переключение activity-alias, `IconDialog` |
 
 Правила кода: экраны хранят состояние в `remember`; сетевые вызовы — `suspend` в `Api`; ошибки сервера показывать через `Api.problem(...)` (он достаёт `message` из `raise exception` в Postgres).
 
@@ -88,7 +89,9 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_set_premium`, `admin_grant_stars`, `send_gift`, `mark_read`, `edit_message`.
 
-Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql`.
+Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql`.
+
+Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`, вручную их нельзя вставить, изменить или удалить.
 
 Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен**, регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
 
@@ -103,8 +106,11 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - AGP 9: Kotlin встроен, плагин `org.jetbrains.kotlin.android` и блок `kotlinOptions` не добавлять.
 - Coil 3: пакет `coil3.*`; без `coil-network-okhttp` картинки по URL не загружаются.
 - Compose 1.13 требует compileSdk 37.1. `targetSdk` оставлен 35: его повышение меняет поведение приложения и требует проверки на устройстве.
+- `Ui.kt` объявляет свой `CircularProgressIndicator()` без аргументов: он намеренно перекрывает material3 в файлах с `material3.*` и показывает `ContainedLoadingIndicator`.
+- `LoadingIndicator` в Material3 1.5.0 ещё экспериментальный: нужен `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
+- Значки: картинки лежат в `logo/`, шаг в `build.yml` копирует их в `res/drawable-nodpi` перед сборкой (в репозитории этой папки нет). LAUNCHER-фильтр только у activity-alias, не у `MainActivity`.
 
-## Конфиги (копия состояния на момент версии 1.7; источник правды — сами файлы)
+## Конфиги (копия состояния на момент версии 1.9; источник правды — сами файлы)
 
 ### `settings.gradle.kts`
 ```kotlin
@@ -156,8 +162,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.7"
+        versionCode = 5
+        versionName = "1.9"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -200,6 +206,15 @@ jobs:
         with:
           gradle-version: '9.9.3'
           cache-provider: basic
+      - name: Copy app icons from logo/
+        run: |
+          d=app/src/main/res/drawable-nodpi
+          mkdir -p $d
+          cp logo/new.jpg $d/icon_new.jpg
+          cp logo/new-pixel.jpg $d/icon_new_pixel.jpg
+          cp logo/default.jpg $d/icon_default.jpg
+          cp logo/def-pixel.jpg $d/icon_def_pixel.jpg
+          cp logo/new-corrupted.jpg $d/icon_new_corrupted.jpg
       - run: gradle assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk fMessage.apk
       - uses: actions/upload-artifact@v7
@@ -220,17 +235,68 @@ jobs:
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="fMessage"
+        android:icon="@mipmap/ic_new"
         android:theme="@style/Theme.FMessage"
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias
+            android:name=".IconNew"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_new"
+            android:enabled="true"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconNewPixel"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_new_pixel"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconDefault"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_default"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconDefPixel"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_def_pixel"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconExclusive"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_exclusive"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
 ```

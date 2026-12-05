@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_new_bg">#000000</color>
+    <color name="ic_new_pixel_bg">#050505</color>
+    <color name="ic_default_bg">#7B2CF9</color>
+    <color name="ic_def_pixel_bg">#050209</color>
+    <color name="ic_exclusive_bg">#000000</color>
+</resources>
