@@ -1,22 +1,25 @@
 # CLAUDE.md — fMessage
 
-Инструкция для Claude и справка по проекту. Читай её первой. Список дел — в `task.md`.
+Инструкция для Claude и справка по проекту. Читай её первой. Список дел — в `task.md`, дорожная карта — в `docs/ROADMAP.md`.
 
 ## О проекте
 
-fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3) с бэкендом на Supabase. Бюджет 0 ₽: всё на бесплатных тарифах (Supabase Free, GitHub Actions). Владелец и единственный администратор — пользователь `void_fworld` (GitHub: FaraonTT).
+fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3 Expressive) с бэкендом на Supabase. Бюджет 0 ₽: всё на бесплатных тарифах (Supabase Free, GitHub Actions). Владелец и единственный администратор — `void_fworld` (GitHub: FaraonTT).
+
+**Решение заказчика (2026-12-06):** в плане из `update.md` не делаем TURN-сервер (звонки через WebRTC без него ненадёжны, поэтому отложены) и FCM.
 
 ## Правила работы
 
 1. Отвечать по-русски.
-2. Все файлы одного релиза — одним коммитом (`push_files`). История: v1.2 ушла двумя коммитами, это ошибка, не повторять.
+2. Все файлы одного релиза — одним коммитом (`push_files`).
 3. Только Kotlin. APK собирает GitHub Actions. Локально код не компилируется: при ошибке сборки пользователь присылает лог из Actions.
-4. **Каждый релиз, меняющий БД, сопровождается SQL**: файл в `supabase/` И текст SQL прямо в ответе пользователю (он выполняет его вручную в SQL Editor). Раньше забывали — не забывать.
-5. После каждого релиза обновлять `task.md` (что сделано / планы) и повышать `versionCode`/`versionName` в `app/build.gradle.kts`.
-6. В репозиторий не класть секреты (service_role, пароли, ключи подписи). Publishable-ключ Supabase публичный по задумке, его можно.
-7. GitHub-инструменты без patch: правка файла = переписывание его целиком. Перед правкой прочитать текущую версию из репозитория (`get_file_contents`), не полагаться на память.
-8. В JSON для `push_files` экранировать обратные слэши в regex Kotlin/SQL (`\\d`, `\\+`).
-9. Бэкенд-правила (права админа, коллекционные имена/номера, Premium, стоимость подарков) должны проверяться на сервере (триггеры, RLS, security definer функции), а не только в приложении.
+4. **Каждый релиз, меняющий БД, сопровождается SQL**: файл в `supabase/` И текст SQL прямо в ответе пользователю (он выполняет его вручную в SQL Editor). Сначала SQL, потом APK.
+5. После каждого релиза обновлять `task.md` и документацию в том же коммите и повышать `versionCode`/`versionName` в `app/build.gradle.kts`. (В 2.0–2.2 это нарушалось, догнано здесь.)
+6. В репозиторий не класть секреты (service_role, пароли, ключи подписи). Publishable-ключ Supabase публичный, его можно.
+7. GitHub-инструменты без patch: правка файла = переписывание его целиком. Перед правкой прочитать текущую версию из репозитория (`get_file_contents`).
+8. В JSON для `push_files` экранировать обратные слэши в regex Kotlin/SQL.
+9. Бэкенд-правила (админ, коллекционные имена/номера, Premium, стоимость подарков) проверять на сервере (триггеры, RLS, security definer), а не только в приложении.
+10. Ветки: прямой `git push` недоступен, работаем через ветку `release-X.Y` + `push_files` + PR. CI собирает только при push в main (тег `build-N`).
 
 ## Ссылки
 
@@ -31,287 +34,97 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 | Auth → Providers | https://supabase.com/dashboard/project/rcyyqhdpugcksoxefurm/auth/providers |
 | Storage | https://supabase.com/dashboard/project/rcyyqhdpugcksoxefurm/storage/buckets |
 
-Ключ для клиента (publishable, лежит в `Api.kt`): `sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f`. `service_role` в проекте не используется и никогда не пишется в код.
+Ключ для клиента (publishable, в `Api.kt`): `sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f`. `service_role` не используется.
 
-## Стек и версии (обновлены 2026-12-05)
+## Стек и версии
 
 | Компонент | Версия |
 |---|---|
-| Android Gradle Plugin (со встроенным Kotlin) | 9.5.3 |
-| Kotlin / Compose compiler plugin (`org.jetbrains.kotlin.plugin.compose`) | 2.5.0 |
-| Gradle (в CI) | 9.9.3 |
-| JDK (в CI) | 17 (Temurin) |
+| AGP (со встроенным Kotlin) | 9.5.3 |
+| Kotlin / Compose compiler plugin | 2.5.0 |
+| Gradle (CI) | 9.9.3 |
+| JDK (CI) | 17 (Temurin) |
 | compileSdk / targetSdk / minSdk | 37.1 / 35 / 26 |
 | applicationId / namespace | `app.fmessage` |
-| Compose BOM | 2026.11.01 |
-| `androidx.compose.material3:material3` | по BOM (1.5.0) |
-| `androidx.compose.material:material-icons-extended` | по BOM (1.7.8) |
-| `androidx.compose.ui:ui` | по BOM (1.13.0) |
-| `androidx.activity:activity-compose` | 1.13.0 |
-| `com.squareup.okhttp3:okhttp` | 5.5.1 |
-| `io.coil-kt.coil3:coil-compose` и `coil-network-okhttp` | 3.6.3 |
-| GitHub Actions | `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`, `softprops/action-gh-release@v3` |
-| Бэкенд | Supabase (Auth, PostgREST, Storage, Postgres) |
+| Compose BOM | 2026.11.01 (material3 1.5.0) |
+| activity-compose | 1.13.0 |
+| OkHttp | 5.5.1 |
+| Coil 3 (`coil-compose`, `coil-network-okhttp`) | 3.6.3 |
+| Текущая версия приложения | 2.2 (versionCode 8) |
 
-Без Supabase SDK: всё работает через OkHttp + `org.json` (Android). Реальное время — опрос раз в 2–3 секунды.
+Без Supabase SDK: OkHttp + `org.json`. Реальное время — опрос. Настройки устройства — SharedPreferences (не DataStore/Room).
 
 ## Карта кода (`app/src/main/java/app/fmessage/`)
 
 | Файл | Что внутри |
 |---|---|
-| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, вкладки `Tab` (Чаты, Профиль, Настройки, Админ) |
-| `AuthScreen.kt` | Вход и регистрация по нику и паролю |
-| `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars` |
-| `ChatScreens.kt` | Список чатов, переписка (`Bubble`: ответы, редактирование, удаление, фото, статусы ✓/✓✓) |
-| `ChatUi.kt` | Время, разделители по дням, `ChatAvatar` |
-| `ProfileScreen.kt` | `ProfileView` (свой/чужой), `EditProfile`, `MusicRow`, загрузка медиа |
-| `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, магазин, `OtherProfile` |
-| `Collectible.kt` | Градиент и значок коллекционных, `prettyPhone`, `isCollectibleName`, `loadOwned` |
-| `SettingsScreen.kt` | Настройки, диалоги, страницы fPremium / fStars / FAQ (`PageHost`) |
-| `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog` |
-| `Ui.kt` | `Appear`, `bounceClick`, `Section`, `NavRow`, `IconBadge`, `toast`, `Loading`, `LocalDockSpace` |
-| `AppIcon.kt` | Варианты значка приложения, переключение activity-alias, `IconDialog` |
+| `MainActivity.kt` | Activity, `FTheme` (цвета дизайна/акценты/шрифт), корневой Box с фоном дизайна, навигация `App`/`Home`, `Tab` |
+| `Design.kt` | fThemes: `Designs` (5 оформлений: палитры, скругления, фон), `appDark()`, `DesignPreview`, `DesignPage` |
+| `Fonts.kt` | 21 шрифт, `Typography.withFamily`, `FontsPage` (шрифты лежат в assets, качаются в CI) |
+| `Prefs.kt` | Настройки этого устройства: уведомления, тема, шрифт, дизайн, мьют |
+| `Notify.kt` | `NotifyService` (foreground-служба, опрос), `Notifier`, приёмники `ActionReceiver`/`BootReceiver` |
+| `AuthScreen.kt` | Вход по нику или почте, регистрация с кодом из письма |
+| `Api.kt` | Весь доступ к Supabase, `AuthRes`, модели, кэш `nicks`/`avatars`/`handles` |
+| `ChatScreens.kt` | Список чатов, переписка, `Bubble` (группировка, время внутри, `StatusMark`) |
+| `ChatUi.kt` | Время, разделители дней, `ChatAvatar` |
+| `ProfileScreen.kt` | Профиль, редактор, `UsernamesRow` |
+| `Gifts.kt` | `VoidStar`, подарки, магазин, `OtherProfile` |
+| `Collectible.kt` | Градиент/значок коллекционных, `Handles`/`HandleLine` («@основное · также @…») |
+| `SettingsScreen.kt` | Настройки и страницы (`PageHost`: look, design, fonts, notif, privacy, data, account, support, about, premium, stars, faq) |
+| `AdminScreen.kt` | Админ-панель |
+| `Ui.kt` | `Appear`, `bounceClick`, `Section`, `NavRow`, `toast` и др. |
+| `AppIcon.kt` | Варианты значка приложения |
 
-Правила кода: экраны хранят состояние в `remember`; сетевые вызовы — `suspend` в `Api`; ошибки сервера показывать через `Api.problem(...)` (он достаёт `message` из `raise exception` в Postgres).
+Правила кода: экраны хранят состояние в `remember`; сетевые вызовы — `suspend` в `Api`; ошибки сервера показывать через `Api.problem(...)`.
 
 ## Шаблоны работы с Supabase
 
-- `Api.rest(method, path, body, prefer)` → `Pair<код, тело>`; путь без `/rest/v1/` (например `profiles?id=eq.$uid&select=*`).
-- `Api.rows(path)` — GET и массив JSON. Оборачивать в `runCatching`.
-- RPC: `Api.rest("POST", "rpc/имя_функции", JSONObject()...)`.
-- Вложения PostgREST: `select=*,profiles(nick)`; если два внешних ключа на одну таблицу — с подсказкой: `sender:profiles!sender_id(nick)`.
-- Нулевые значения в JSON — `JSONObject.NULL`; на чтении проверять `isNull(...)` (`optString` вернёт строку `"null"`).
-- Файлы: bucket `profile-media` (публичный, 10 МБ, jpeg/png/webp/mp3/m4a/ogg/aac), путь `<uid>/<имя>`; в этом же bucket лежат и фото из чатов (`chat-*`).
+- `Api.rest(method, path, body, prefer)` → `Pair<код, тело>`; путь без `/rest/v1/`.
+- `Api.rows(path)` — GET и массив JSON, оборачивать в `runCatching`.
+- RPC: `Api.rest("POST", "rpc/имя", JSONObject()...)`.
+- Вложения PostgREST: `select=*,profiles(nick)`; при двух FK — `sender:profiles!sender_id(nick)`.
+- Null в JSON — `JSONObject.NULL`, на чтении `isNull(...)`.
+- Bucket `profile-media` (публичный, 10 МБ), путь `<uid>/<имя>`; фото чатов — `chat-*`.
 
 ## База данных
 
-Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels`, `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`. Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
+Таблицы: `profiles`, `profile_details`, `user_settings`, `devices`, `messages`, `channels`, `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`, `blocked_users`, `chat_reads`, `login_attempts` (без прямого доступа). Вью `profile_view`.
 
-Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_set_premium`, `admin_grant_stars`, `send_gift`, `mark_read`, `edit_message`.
+Функции: `is_admin()`, `is_premium`, `can_message`, `handle_new_user` (триггер регистрации; чистит неподтверждённые аккаунты старше 3 ч), `profiles_guard`, `details_guard`, `admin_*`, `send_gift`, `mark_read`, `edit_message`, `delete_account`, `nick_free(p_nick)` (anon), `login_email(p_nick, p_password)` (отдаёт почту только при верном пароле; 8 ошибок за 15 мин → блокировка 15 мин).
 
-Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql`.
+Миграции по порядку: `schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → v7 (чёрный список, chat_reads, delete_account; файл в `supabase/`) → `v8_email_auth.sql`.
 
-Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`, вручную их нельзя вставить, изменить или удалить.
+Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`.
 
-Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен**, регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
+### Настройки Supabase (вручную в панели), актуально с 2.1
+- Auth → Email: включён, **Confirm email = ON**.
+- Шаблоны «Confirm signup» и «Change Email Address» должны содержать `{{ .Token }}` (код из письма).
+- «Secure email change» выключено.
+- Встроенный SMTP — около 2 писем в час: нужен свой SMTP (например, Resend).
+- Старые аккаунты имеют служебную почту `ник@fmessage.app`; реальную привязывают в Настройки → Аккаунт.
+- Админ: `update public.profiles set is_admin = true where nick = 'void_fworld';`
+- Нет: CAPTCHA, восстановления пароля.
 
 ## Известные ловушки
 
-- Имена встроенных CHECK-ограничений: `profile_details_phone_check`, `messages_body_check` (менять через `drop constraint if exists` + `add constraint`).
-- Коллекционные номера `+0...` могут быть короче 5 цифр (`+0000`); обычные — 5–15 цифр и не начинаются с `+0`.
-- Имя пользователя (`username`) 4–16 символов, ник для входа (`nick`) — другое поле (3–20).
-- Вложенные `Scaffold`: внешний `Home` передаёт `consumeWindowInsets(pad)`, иначе двойные отступы.
-- Иконки Material берутся из `material-icons-extended`; при ошибке «Unresolved reference» заменить иконку.
-- Фото чатов лежат в публичном bucket: любой, у кого есть ссылка, видит картинку.
-- AGP 9: Kotlin встроен, плагин `org.jetbrains.kotlin.android` и блок `kotlinOptions` не добавлять.
-- Coil 3: пакет `coil3.*`; без `coil-network-okhttp` картинки по URL не загружаются.
-- Compose 1.13 требует compileSdk 37.1. `targetSdk` оставлен 35: его повышение меняет поведение приложения и требует проверки на устройстве.
-- `Ui.kt` объявляет свой `CircularProgressIndicator()` без аргументов: он намеренно перекрывает material3 в файлах с `material3.*` и показывает `ContainedLoadingIndicator`.
-- `LoadingIndicator` в Material3 1.5.0 ещё экспериментальный: нужен `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
-- Значки: картинки лежат в `logo/`, шаг в `build.yml` копирует их в `res/drawable-nodpi` перед сборкой (в репозитории этой папки нет). LAUNCHER-фильтр только у activity-alias, не у `MainActivity`.
+- CHECK-ограничения: `profile_details_phone_check`, `messages_body_check` (`drop constraint if exists` + `add constraint`).
+- Коллекционные номера `+0...` могут быть короче 5 цифр.
+- `username` 4–16 символов, `nick` для входа — 3–20.
+- Вложенные `Scaffold`: `consumeWindowInsets(pad)` в `Home`.
+- AGP 9: плагин `kotlin.android` и `kotlinOptions` не добавлять.
+- Coil 3: пакет `coil3.*`, нужен `coil-network-okhttp`.
+- Compose 1.13 требует compileSdk 37.1; `targetSdk` 35.
+- `Ui.kt` объявляет свой `CircularProgressIndicator()` — намеренно.
+- `LoadingIndicator` экспериментальный (`@OptIn(ExperimentalMaterial3ExpressiveApi::class)`).
+- Значки: `logo/` копируется в `res/drawable-nodpi` шагом `build.yml`; LAUNCHER-фильтр только у activity-alias.
+- **Шрифты** (`app/src/main/assets/fonts/`) не в git (`.gitignore`): шаг CI «Download fonts» качает их из google/fonts (OFL). Нет файла — `FontFamily.Default`. У Google Sans Flex нет кириллицы.
+- `NotifyService` — foreground-служба типа `specialUse`; каналы уведомлений создаются на каждую комбинацию звук/вибрация (у канала нельзя менять звук после создания).
+- fThemes: у не-Standard дизайнов `background`/`surface` прозрачные, фон рисует корневой `Box` в `App`; новые `Scaffold` ставить с `containerColor = Color.Transparent`, иначе фон не виден.
 
-## Конфиги (копия состояния на момент версии 1.9; источник правды — сами файлы)
+## Конфиги
 
-### `settings.gradle.kts`
-```kotlin
-pluginManagement {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-rootProject.name = "fMessage"
-include(":app")
-```
+Источник правды — сами файлы: `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `app/build.gradle.kts`, `.github/workflows/build.yml`, `app/src/main/AndroidManifest.xml`, `app/src/main/res/values/themes.xml`. Копии в этом файле устаревали и удалены — читать из репозитория.
 
-### `build.gradle.kts` (корень)
-```kotlin
-plugins {
-    id("com.android.application") version "9.5.3" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
-}
-```
+Константы (`Api.kt`): `URL = https://rcyyqhdpugcksoxefurm.supabase.co`, `KEY = sb_publishable_...`. SharedPreferences `s`: `t`, `r`, `u`, `n`, `dev`, `theme`, `dyn`, `acc`; `cfg`: настройки устройства (`Prefs`).
 
-### `gradle.properties`
-```properties
-org.gradle.jvmargs=-Xmx2g
-android.useAndroidX=true
-kotlin.code.style=official
-```
-
-### `app/build.gradle.kts`
-```kotlin
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-}
-
-android {
-    namespace = "app.fmessage"
-    compileSdk {
-        version = release(37) { minorApiLevel = 1 }
-    }
-    defaultConfig {
-        applicationId = "app.fmessage"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 5
-        versionName = "1.9"
-    }
-    buildFeatures { compose = true }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-}
-
-dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
-}
-```
-
-### `.github/workflows/build.yml`
-```yaml
-name: Build APK
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-permissions:
-  contents: write
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '9.9.3'
-          cache-provider: basic
-      - name: Copy app icons from logo/
-        run: |
-          d=app/src/main/res/drawable-nodpi
-          mkdir -p $d
-          cp logo/new.jpg $d/icon_new.jpg
-          cp logo/new-pixel.jpg $d/icon_new_pixel.jpg
-          cp logo/default.jpg $d/icon_default.jpg
-          cp logo/def-pixel.jpg $d/icon_def_pixel.jpg
-          cp logo/new-corrupted.jpg $d/icon_new_corrupted.jpg
-      - run: gradle assembleDebug --no-daemon
-      - run: cp app/build/outputs/apk/debug/app-debug.apk fMessage.apk
-      - uses: actions/upload-artifact@v7
-        with:
-          name: fMessage-apk
-          path: fMessage.apk
-      - uses: softprops/action-gh-release@v3
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: fMessage build ${{ github.run_number }}
-          files: fMessage.apk
-```
-
-### `app/src/main/AndroidManifest.xml`
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <application
-        android:label="fMessage"
-        android:icon="@mipmap/ic_new"
-        android:theme="@style/Theme.FMessage"
-        android:enableOnBackInvokedCallback="true">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:windowSoftInputMode="adjustResize" />
-        <activity-alias
-            android:name=".IconNew"
-            android:targetActivity=".MainActivity"
-            android:icon="@mipmap/ic_new"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconNewPixel"
-            android:targetActivity=".MainActivity"
-            android:icon="@mipmap/ic_new_pixel"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconDefault"
-            android:targetActivity=".MainActivity"
-            android:icon="@mipmap/ic_default"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconDefPixel"
-            android:targetActivity=".MainActivity"
-            android:icon="@mipmap/ic_def_pixel"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".IconExclusive"
-            android:targetActivity=".MainActivity"
-            android:icon="@mipmap/ic_exclusive"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-    </application>
-</manifest>
-```
-
-### `app/src/main/res/values/themes.xml`
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.FMessage" parent="android:Theme.Material.NoActionBar" />
-</resources>
-```
-
-### Константы приложения (`Api.kt`)
-```kotlin
-const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
-const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
-```
-Локальные настройки клиента (SharedPreferences `s`): `t` (access token), `r` (refresh token), `u` (user id), `n` (ник), `dev` (id устройства), `theme`, `dyn`, `acc`.
+Разрешения манифеста (2.0+): INTERNET, POST_NOTIFICATIONS, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE, RECEIVE_BOOT_COMPLETED, VIBRATE; `MainActivity` exported, `launchMode=singleTop`; служба `.NotifyService`, приёмники `.ActionReceiver`, `.BootReceiver`.
