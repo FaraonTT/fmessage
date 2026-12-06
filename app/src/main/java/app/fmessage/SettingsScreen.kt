@@ -54,11 +54,12 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
         )
         Section("Основное") {
             NavRow(Icons.Outlined.Palette, "Кастомизация", "Тема, цвета, размер текста") { onPage("look") }
+            NavRow(Icons.Outlined.TextFields, "Шрифт", Fonts.byId(Prefs.font).name) { onPage("fonts") }
             NavRow(Icons.Outlined.Apps, "Иконка приложения", "Значок на рабочем столе") { iconDlg = true }
             NavRow(Icons.Outlined.Notifications, "Уведомления", if (Prefs.notify) "Включены" else "Выключены") { onPage("notif") }
             NavRow(Icons.Outlined.Lock, "Конфиденциальность", "Кто видит и пишет вам, чёрный список") { onPage("privacy") }
             NavRow(Icons.Outlined.Storage, "Чаты и данные", "Отправка, фото, кэш") { onPage("data") }
-            NavRow(Icons.Outlined.Devices, "Аккаунт и устройства", "Пароль, сеансы, удаление") { onPage("account") }
+            NavRow(Icons.Outlined.Devices, "Аккаунт и устройства", "Почта, пароль, сеансы, удаление") { onPage("account") }
         }
         Section("Нужное") {
             NavRow(Icons.Outlined.WorkspacePremium, "fPremium", "Подписка и преимущества") { onPage("premium") }
@@ -248,6 +249,9 @@ fun PrivacyPage() {
             SwitchRow("Отчёты о прочтении", "Собеседник видит ✓✓", j.optBoolean("read_receipts", true)) { put("read_receipts", it) }
         }
     }
+    Section("Почта") {
+        SettingBlock { Text("Адрес почты никогда не показывается другим пользователям: она хранится только в защищённом разделе авторизации.", style = MaterialTheme.typography.bodySmall) }
+    }
     Section("Это устройство") {
         SwitchRow("Защита экрана", "Запрет снимков экрана и превью в недавних", Prefs.secure) { v -> Prefs.update { secure = v } }
     }
@@ -316,13 +320,60 @@ fun AccountPage() {
     var endAll by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf<String?>(null) }
+    var waiting by remember { mutableStateOf<String?>(null) }
+    var newEmail by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
     suspend fun load() {
         runCatching {
             val a = Api.rows("devices?select=*&order=last_seen.desc")
             devices = List(a.length()) { a.getJSONObject(it) }
         }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) {
+        Api.userInfo()?.let { email = it.first; waiting = it.second }
+        load()
+    }
+    Section("Почта") {
+        SettingBlock {
+            val real = email?.takeIf { !it.endsWith("@fmessage.app") }
+            Text(real ?: "Почта не привязана", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (real == null) "Вы входите по нику. Привяжите почту, чтобы входить и по ней. Другим пользователям она не видна."
+                else "Вход работает по нику и по почте. Другим пользователям почта не видна.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            val w = waiting
+            if (w != null) {
+                Text("Код отправлен на $w")
+                OutlinedTextField(
+                    code, { v -> code = v.filter { it.isDigit() }.take(8) }, Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Код из письма") }
+                )
+                Button(enabled = code.length >= 6, onClick = {
+                    sc.launch {
+                        val e = Api.confirmEmailChange(w, code)
+                        if (e == null) {
+                            toast(ctx, "Почта подтверждена"); waiting = null; code = ""
+                            Api.userInfo()?.let { email = it.first }
+                        } else toast(ctx, e)
+                    }
+                }) { Text("Подтвердить") }
+                TextButton(onClick = { waiting = null; code = "" }) { Text("Отмена") }
+            } else {
+                OutlinedTextField(
+                    newEmail, { v -> newEmail = v.trim().lowercase().take(80) }, Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Новая почта") }
+                )
+                Button(enabled = Api.emailRe.matches(newEmail), onClick = {
+                    sc.launch {
+                        val e = Api.changeEmail(newEmail)
+                        if (e == null) { waiting = newEmail; newEmail = "" } else toast(ctx, e)
+                    }
+                }) { Text(if (real == null) "Привязать почту" else "Сменить почту") }
+            }
+        }
+    }
     Section("Пароль · ${Api.nick}") {
         SettingBlock {
             OutlinedTextField(pw, { pw = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Новый пароль") }, visualTransformation = PasswordVisualTransformation())
@@ -449,6 +500,7 @@ fun AboutPage() {
 fun PageHost(page: String, onBack: () -> Unit) {
     val title = when (page) {
         "look" -> "Кастомизация"
+        "fonts" -> "Шрифт"
         "notif" -> "Уведомления"
         "privacy" -> "Конфиденциальность"
         "data" -> "Чаты и данные"
@@ -468,6 +520,7 @@ fun PageHost(page: String, onBack: () -> Unit) {
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when (page) {
                 "look" -> LookPage()
+                "fonts" -> FontsPage()
                 "notif" -> NotifPage()
                 "privacy" -> PrivacyPage()
                 "data" -> DataPage()
