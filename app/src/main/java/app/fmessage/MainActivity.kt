@@ -24,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -49,11 +50,13 @@ val accents = linkedMapOf(
     "rose" to Accent(0xFFB0295F, 0xFFFFB0CC, 0xFFFFD9E3, 0xFF8E1047)
 )
 
+/** Пять основных разделов приложения (update.md, п.3). Настройки и Админ-панель — страницы из Профиля. */
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
-    Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person),
-    Settings("Настройки", Icons.Filled.Settings, Icons.Outlined.Settings),
-    Admin("Админ", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings)
+    Overview("Обзор", Icons.Filled.Explore, Icons.Outlined.Explore),
+    Gifts("Подарки", Icons.Filled.CardGiftcard, Icons.Outlined.CardGiftcard),
+    Games("Игры", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports),
+    Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 class MainActivity : ComponentActivity() {
@@ -141,7 +144,7 @@ fun App() {
             if (Prefs.notify && Build.VERSION.SDK_INT >= 33 &&
                 ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            // Админ-вкладка только для void_fworld; права также проверяет сервер (is_admin())
+            // Админ-панель только для void_fworld; права также проверяет сервер (is_admin())
             isAdmin = Api.nick == "void_fworld" && runCatching {
                 Api.rows("profiles?id=eq.${Api.uid}&select=is_admin").getJSONObject(0).getBoolean("is_admin")
             }.getOrDefault(false)
@@ -208,10 +211,16 @@ fun App() {
                         ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
                     }
                     k == "page:gifts" -> GiftsPage { page = null }
+                    k == "page:settings" -> SettingsScreen(isAdmin, onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } })
+                    k == "page:admin" -> Scaffold(topBar = {
+                        TopAppBar(
+                            title = { Text("Админ-панель") },
+                            navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+                        )
+                    }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
                     k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
                     else -> Home(
-                        tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
-                        onLogout = { sc.launch { Api.signOut() } }
+                        tab = tab, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it }
                     )
                 }
             }
@@ -221,7 +230,7 @@ fun App() {
 }
 
 @Composable
-fun Home(tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit, onLogout: () -> Unit) {
+fun Home(tab: Tab, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit) {
     val dock = 96.dp
     Scaffold { pad ->
         Box(Modifier.fillMaxSize()) {
@@ -234,9 +243,10 @@ fun Home(tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> U
                 ) { t ->
                     when (t) {
                         Tab.Chats -> ChatsScreen(onOpen)
-                        Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
-                        Tab.Settings -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { SettingsScreen(onPage, onLogout) }
-                        Tab.Admin -> if (isAdmin) Box(Modifier.fillMaxSize().padding(bottom = dock)) { AdminScreen() } else ChatsScreen(onOpen)
+                        Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
+                        Tab.Gifts -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GiftsContent() }
+                        Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
+                        Tab.Profile -> ProfileScreen(onPage) { onPage("settings") }
                     }
                 }
             }
@@ -245,7 +255,7 @@ fun Home(tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> U
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = pad.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset)
             ) {
-                Tab.values().filter { it != Tab.Admin || isAdmin }.forEach { t ->
+                Tab.values().forEach { t ->
                     val sel = tab == t
                     ToggleButton(
                         checked = sel, onCheckedChange = { onTab(t) },
