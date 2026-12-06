@@ -21,6 +21,7 @@ object Prefs {
     var compress by mutableStateOf(true)
     var secure by mutableStateOf(false)
     var muted by mutableStateOf(emptySet<String>())
+    var font by mutableStateOf(Fonts.DEFAULT)
 
     fun init(c: Context) {
         if (::p.isInitialized) return
@@ -37,6 +38,7 @@ object Prefs {
         compress = p.getBoolean("compress", true)
         secure = p.getBoolean("secure", false)
         muted = p.getStringSet("muted", emptySet())!!.toSet()
+        font = p.getString("font", Fonts.DEFAULT) ?: Fonts.DEFAULT
     }
 
     fun update(block: Prefs.() -> Unit) {
@@ -44,7 +46,8 @@ object Prefs {
         p.edit().putBoolean("notify", notify).putBoolean("preview", preview).putBoolean("sound", sound)
             .putBoolean("vibrate", vibrate).putInt("interval", interval).putFloat("textScale", textScale)
             .putBoolean("amoled", amoled).putBoolean("enterSends", enterSends).putBoolean("autoMedia", autoMedia)
-            .putBoolean("compress", compress).putBoolean("secure", secure).putStringSet("muted", muted).apply()
+            .putBoolean("compress", compress).putBoolean("secure", secure).putStringSet("muted", muted)
+            .putString("font", font).apply()
     }
 
     fun toggleMute(id: String) = update { muted = if (id in muted) muted - id else muted + id }
