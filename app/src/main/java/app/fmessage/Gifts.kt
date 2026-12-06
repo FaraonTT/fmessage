@@ -253,9 +253,9 @@ fun GiftPicker(toId: String, toNick: String, onDismiss: () -> Unit, onSent: () -
     )
 }
 
-/** Страница «Подарки» из настроек: магазин и мои подарки */
+/** Содержимое «Подарков»: магазин и мои подарки. Используется и как вкладка (Tab.Gifts), и как страница (GiftsPage). */
 @Composable
-fun GiftsPage(onBack: () -> Unit) {
+fun GiftsContent() {
     var shop by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var mine by remember { mutableStateOf<List<UserGift>>(emptyList()) }
     var bal by remember { mutableStateOf(0) }
@@ -270,32 +270,25 @@ fun GiftsPage(onBack: () -> Unit) {
         }
         mine = loadGifts(Api.uid)
     }
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Подарки") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
-        )
-    }) { pad ->
-        Column(
-            Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            HeroCard(Icons.Outlined.CardGiftcard, "$bal ★", "баланс fStars")
-            Section("Магазин") {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    shop.forEach { g -> GiftTile(g.getString("id"), g.getString("title"), "${g.getInt("price")} ★") { pick = g } }
-                }
-                Text(
-                    "Нажмите на подарок, чтобы отправить его. Подарить можно и из профиля другого пользователя.",
-                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        HeroCard(Icons.Outlined.CardGiftcard, "$bal ★", "баланс fStars")
+        Section("Магазин") {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                shop.forEach { g -> GiftTile(g.getString("id"), g.getString("title"), "${g.getInt("price")} ★") { pick = g } }
             }
-            Section("Мои подарки") {
-                Column(Modifier.padding(16.dp)) {
-                    if (mine.isEmpty()) Text("Пока нет подарков", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else GiftsGrid(mine) { detail = it }
-                }
+            Text(
+                "Нажмите на подарок, чтобы отправить его. Подарить можно и из профиля другого пользователя.",
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Section("Мои подарки") {
+            Column(Modifier.padding(16.dp)) {
+                if (mine.isEmpty()) Text("Пока нет подарков", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else GiftsGrid(mine) { detail = it }
             }
         }
     }
@@ -306,6 +299,17 @@ fun GiftsPage(onBack: () -> Unit) {
         )
     }
     detail?.let { GiftDetailDialog(it) { detail = null } }
+}
+
+/** Подарки как отдельная страница со своим Scaffold (открывается кнопкой «Магазин» из профиля) */
+@Composable
+fun GiftsPage(onBack: () -> Unit) {
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Подарки") },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+        )
+    }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { GiftsContent() } }
 }
 
 /** Профиль другого пользователя: Написать и Подарить */

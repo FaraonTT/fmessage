@@ -40,7 +40,7 @@ import org.json.JSONObject
 import java.time.OffsetDateTime
 
 @Composable
-fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
+fun SettingsScreen(isAdmin: Boolean, onPage: (String) -> Unit, onLogout: () -> Unit) {
     val ctx = LocalContext.current
     var iconDlg by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -66,6 +66,9 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
             NavRow(Icons.Outlined.WorkspacePremium, "fPremium", "Подписка и преимущества") { onPage("premium") }
             NavRow(Icons.Outlined.Star, "fStars", "Внутренняя валюта") { onPage("stars") }
             NavRow(Icons.Outlined.CardGiftcard, "Подарки", "Магазин и мои подарки") { onPage("gifts") }
+        }
+        if (isAdmin) Section("Администрирование") {
+            NavRow(Icons.Outlined.AdminPanelSettings, "Админ-панель", "Пользователи, подарки, FAQ, коллекционные") { onPage("admin") }
         }
         Section("Помощь") {
             NavRow(Icons.Outlined.SupportAgent, "Поддержка", "Написать и посмотреть обращения") { onPage("support") }
