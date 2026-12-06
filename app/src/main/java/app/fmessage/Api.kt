@@ -32,10 +32,19 @@ class Profile(private val j: JSONObject) {
     val hours: JSONObject? get() = j.optJSONObject("work_hours")
 }
 
+/** Итог входа или регистрации */
+sealed interface AuthRes {
+    object Ok : AuthRes
+    /** почта ещё не подтверждена: нужен код из письма */
+    data class Code(val email: String) : AuthRes
+    data class Fail(val msg: String) : AuthRes
+}
+
 object Api {
     const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
     const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
     private const val MSG_COLS = "id,sender,receiver,body,created_at,read_at,reply_to,image_url,edited_at,gift_id,gift_price"
+    val emailRe = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$")
     private val http = OkHttpClient()
     private lateinit var p: SharedPreferences
     var token = ""
@@ -45,6 +54,7 @@ object Api {
     var devId = ""
     val nicks = mutableStateMapOf<String, String>()
     val avatars = mutableStateMapOf<String, String?>()
+    val handles = mutableStateMapOf<String, Handles>()
     val giftTitles = mutableStateMapOf<String, String>()
     var theme by mutableStateOf("system")
     var dynamic by mutableStateOf(true)
@@ -76,7 +86,7 @@ object Api {
 
     fun logout() {
         token = ""; refresh = ""; uid = ""; nick = ""; devId = ""
-        nicks.clear(); avatars.clear()
+        nicks.clear(); avatars.clear(); handles.clear()
         save(); p.edit().remove("dev").apply()
         sessionEnds++
     }
@@ -115,34 +125,83 @@ object Api {
         j.optString("msg").ifEmpty { j.optString("error_description").ifEmpty { j.optString("message") } }
     } catch (e: Exception) { s }
 
-    private fun session(r: Pair<Int, String>, n: String): String? {
-        if (r.first !in 200..299) {
-            val e = err(r.second)
-            return when {
-                e.contains("Database error") || e.contains("already") -> "Ник занят"
-                e.contains("Invalid login") -> "Неверный ник или пароль"
-                e.isEmpty() -> "Ошибка ${r.first}"
-                else -> e
-            }
+    private fun authError(r: Pair<Int, String>): String {
+        val e = err(r.second)
+        val l = e.lowercase()
+        return when {
+            r.first == 429 || "rate limit" in l -> "Слишком много попыток. Подождите немного"
+            "invalid login" in l -> "Неверный логин или пароль"
+            "already registered" in l || "already been registered" in l -> "Эта почта уже зарегистрирована"
+            "database error" in l -> "Ник занят или недопустим"
+            "expired" in l || ("invalid" in l && "token" in l) -> "Неверный или просроченный код"
+            "password" in l && "should" in l -> "Пароль слишком простой"
+            "unable to validate email" in l || "invalid format" in l -> "Некорректная почта"
+            e.isEmpty() -> "Ошибка ${r.first}"
+            else -> e
         }
+    }
+
+    /** Принимает ответ с сеансом: сохраняет токены и подтягивает ник из профиля */
+    private fun grant(r: Pair<Int, String>): AuthRes {
+        if (r.first !in 200..299) return AuthRes.Fail(authError(r))
         val j = JSONObject(r.second)
-        if (!j.has("access_token")) return "В Supabase включено подтверждение почты: выключи Confirm email"
+        if (!j.has("access_token")) return AuthRes.Fail("Сервер не выдал сеанс")
         token = j.getString("access_token"); refresh = j.getString("refresh_token")
-        uid = j.getJSONObject("user").getString("id"); nick = n; save()
-        return null
+        uid = j.getJSONObject("user").getString("id")
+        val a = runCatching { JSONArray(call("GET", "/rest/v1/profiles?id=eq.$uid&select=nick").second) }.getOrNull()
+        if (a == null || a.length() == 0) {
+            token = ""; refresh = ""; uid = ""
+            return AuthRes.Fail("Профиль не найден. Выполнен ли SQL v8?")
+        }
+        nick = a.getJSONObject(0).getString("nick")
+        save()
+        return AuthRes.Ok
     }
 
-    suspend fun signUp(n: String, pw: String): String? = withContext(Dispatchers.IO) {
+    /** Регистрация: ник, почта, пароль. Дальше на почту приходит код подтверждения */
+    suspend fun signUp(n: String, email: String, pw: String): AuthRes = withContext(Dispatchers.IO) {
         try {
-            val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw).put("data", JSONObject().put("nick", n))
-            session(req("POST", "/auth/v1/signup", body, false, emptyMap()), n)
-        } catch (e: Exception) { "Нет сети" }
+            val free = req("POST", "/rest/v1/rpc/nick_free", JSONObject().put("p_nick", n), false, emptyMap())
+            if (free.first in 200..299 && free.second.trim() == "false") return@withContext AuthRes.Fail("Ник занят или недопустим")
+            val body = JSONObject().put("email", email).put("password", pw).put("data", JSONObject().put("nick", n))
+            val r = req("POST", "/auth/v1/signup", body, false, emptyMap())
+            when {
+                r.first !in 200..299 -> AuthRes.Fail(authError(r))
+                JSONObject(r.second).has("access_token") -> grant(r) // подтверждение почты выключено в Supabase
+                else -> AuthRes.Code(email)
+            }
+        } catch (e: Exception) { AuthRes.Fail("Нет сети") }
     }
 
-    suspend fun login(n: String, pw: String): String? = withContext(Dispatchers.IO) {
+    /** Вход по нику или почте. Ник проверяется на сервере (login_email), почта отдаётся только при верном пароле */
+    suspend fun login(who: String, pw: String): AuthRes = withContext(Dispatchers.IO) {
         try {
-            val body = JSONObject().put("email", "$n@fmessage.app").put("password", pw)
-            session(req("POST", "/auth/v1/token?grant_type=password", body, false, emptyMap()), n)
+            var email = who.trim().lowercase()
+            if ('@' !in email) {
+                val r = req("POST", "/rest/v1/rpc/login_email", JSONObject().put("p_nick", email).put("p_password", pw), false, emptyMap())
+                if (r.first !in 200..299) return@withContext AuthRes.Fail(problem(r) ?: "Ошибка")
+                val j = JSONObject(r.second)
+                if (j.has("error")) return@withContext AuthRes.Fail(j.getString("error"))
+                email = j.getString("email")
+            }
+            val body = JSONObject().put("email", email).put("password", pw)
+            val r = req("POST", "/auth/v1/token?grant_type=password", body, false, emptyMap())
+            if (r.first == 400 && err(r.second).contains("not confirmed", true)) AuthRes.Code(email) else grant(r)
+        } catch (e: Exception) { AuthRes.Fail("Нет сети") }
+    }
+
+    /** Подтверждение почты кодом из письма; при успехе сразу входит */
+    suspend fun verifySignup(email: String, code: String): AuthRes = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("type", "signup").put("email", email).put("token", code)
+            grant(req("POST", "/auth/v1/verify", body, false, emptyMap()))
+        } catch (e: Exception) { AuthRes.Fail("Нет сети") }
+    }
+
+    suspend fun resendSignup(email: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = req("POST", "/auth/v1/resend", JSONObject().put("type", "signup").put("email", email), false, emptyMap())
+            if (r.first in 200..299) null else authError(r)
         } catch (e: Exception) { "Нет сети" }
     }
 
@@ -151,6 +210,38 @@ object Api {
         try {
             val r = call("PUT", "/auth/v1/user", JSONObject().put("password", pw))
             if (r.first in 200..299) null else err(r.second).ifEmpty { "Ошибка ${r.first}" }
+        } catch (e: Exception) { "Нет сети" }
+    }
+
+    /** Почта аккаунта и адрес, ожидающий подтверждения (видны только владельцу) */
+    suspend fun userInfo(): Pair<String?, String?>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val r = call("GET", "/auth/v1/user")
+            if (r.first !in 200..299) null
+            else JSONObject(r.second).let { it.optString("email").ifEmpty { null } to it.optString("new_email").ifEmpty { null } }
+        }.getOrNull()
+    }
+
+    /** Привязка или смена почты: на новый адрес приходит код */
+    suspend fun changeEmail(email: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = call("PUT", "/auth/v1/user", JSONObject().put("email", email))
+            if (r.first in 200..299) null else authError(r)
+        } catch (e: Exception) { "Нет сети" }
+    }
+
+    suspend fun confirmEmailChange(email: String, code: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("type", "email_change").put("email", email).put("token", code)
+            val r = req("POST", "/auth/v1/verify", body, false, emptyMap())
+            if (r.first !in 200..299) authError(r)
+            else {
+                val j = JSONObject(r.second)
+                if (j.has("access_token") && j.has("refresh_token")) {
+                    token = j.getString("access_token"); refresh = j.getString("refresh_token"); save()
+                }
+                null
+            }
         } catch (e: Exception) { "Нет сети" }
     }
 
@@ -272,6 +363,30 @@ object Api {
         return if (a.length() == 0) null else a.getJSONObject(0)
     }
 
+    /** Имена пользователей: основное и коллекционные, которыми владеют эти люди */
+    suspend fun loadHandles(ids: List<String>) {
+        if (ids.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val list = ids.joinToString(",")
+                val pr = JSONArray(fetch("/rest/v1/profiles?id=in.($list)&select=id,username"))
+                val co = JSONArray(fetch("/rest/v1/collectible_usernames?owner_id=in.($list)&select=name,owner_id&order=name"))
+                val owned = HashMap<String, MutableList<String>>()
+                for (i in 0 until co.length()) {
+                    val o = co.getJSONObject(i)
+                    if (!o.isNull("owner_id")) owned.getOrPut(o.getString("owner_id")) { mutableListOf() }.add(o.getString("name"))
+                }
+                for (i in 0 until pr.length()) {
+                    val o = pr.getJSONObject(i)
+                    val id = o.getString("id")
+                    val main = if (o.isNull("username")) null else o.getString("username")
+                    val mine = owned[id].orEmpty()
+                    handles[id] = Handles(main, mine.filter { !it.equals(main, true) }, main != null && mine.any { it.equals(main, true) })
+                }
+            }
+        }
+    }
+
     /** Поиск по нику или коллекционному имени */
     suspend fun findUser(input: String): String? = withContext(Dispatchers.IO) {
         val n = input.trim().removePrefix("@").lowercase()
@@ -288,7 +403,7 @@ object Api {
         id
     }
 
-    /** Подгружает ник и аватарку собеседника (например, когда чат открыт из чужого профиля) */
+    /** Подгружает ник, аватарку и имена собеседника (например, когда чат открыт из чужого профиля) */
     suspend fun loadPeer(id: String) {
         withContext(Dispatchers.IO) {
             runCatching {
@@ -296,6 +411,7 @@ object Api {
                 if (a.length() > 0) remember(a.getJSONObject(0))
             }
         }
+        loadHandles(listOf(id))
     }
 
     /** До какого сообщения прочитан каждый чат (нужно, когда отчёты о прочтении выключены) */
@@ -319,6 +435,7 @@ object Api {
             val a = JSONArray(fetch("/rest/v1/profiles?id=in.(${miss.joinToString(",")})&select=id,nick,avatar_url"))
             for (i in 0 until a.length()) remember(a.getJSONObject(i))
         }
+        loadHandles(last.keys.filter { it !in handles })
         last.map { ChatPreview(it.key, it.value, unread[it.key] ?: 0) }
     }
 
