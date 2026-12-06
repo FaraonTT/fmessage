@@ -22,6 +22,8 @@ object Prefs {
     var secure by mutableStateOf(false)
     var muted by mutableStateOf(emptySet<String>())
     var font by mutableStateOf(Fonts.DEFAULT)
+    /** fThemes: standard | glass | neon | social | minimal */
+    var design by mutableStateOf("standard")
 
     fun init(c: Context) {
         if (::p.isInitialized) return
@@ -39,6 +41,7 @@ object Prefs {
         secure = p.getBoolean("secure", false)
         muted = p.getStringSet("muted", emptySet())!!.toSet()
         font = p.getString("font", Fonts.DEFAULT) ?: Fonts.DEFAULT
+        design = (p.getString("design", "standard") ?: "standard").let { id -> if (Designs.list.any { it.id == id }) id else "standard" }
     }
 
     fun update(block: Prefs.() -> Unit) {
@@ -47,7 +50,7 @@ object Prefs {
             .putBoolean("vibrate", vibrate).putInt("interval", interval).putFloat("textScale", textScale)
             .putBoolean("amoled", amoled).putBoolean("enterSends", enterSends).putBoolean("autoMedia", autoMedia)
             .putBoolean("compress", compress).putBoolean("secure", secure).putStringSet("muted", muted)
-            .putString("font", font).apply()
+            .putString("font", font).putString("design", design).apply()
     }
 
     fun toggleMute(id: String) = update { muted = if (id in muted) muted - id else muted + id }

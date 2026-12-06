@@ -54,6 +54,7 @@ fun SettingsScreen(onPage: (String) -> Unit, onLogout: () -> Unit) {
         )
         Section("Основное") {
             NavRow(Icons.Outlined.Palette, "Кастомизация", "Тема, цвета, размер текста") { onPage("look") }
+            NavRow(Icons.Outlined.AutoAwesome, "Дизайн (fThemes)", Designs.list.first { it.id == Prefs.design }.title) { onPage("design") }
             NavRow(Icons.Outlined.TextFields, "Шрифт", Fonts.byId(Prefs.font).name) { onPage("fonts") }
             NavRow(Icons.Outlined.Apps, "Иконка приложения", "Значок на рабочем столе") { iconDlg = true }
             NavRow(Icons.Outlined.Notifications, "Уведомления", if (Prefs.notify) "Включены" else "Выключены") { onPage("notif") }
@@ -500,6 +501,7 @@ fun AboutPage() {
 fun PageHost(page: String, onBack: () -> Unit) {
     val title = when (page) {
         "look" -> "Кастомизация"
+        "design" -> "Дизайн (fThemes)"
         "fonts" -> "Шрифт"
         "notif" -> "Уведомления"
         "privacy" -> "Конфиденциальность"
@@ -511,15 +513,17 @@ fun PageHost(page: String, onBack: () -> Unit) {
         "stars" -> "fStars"
         else -> "Вопросы о fMessage"
     }
-    Scaffold(topBar = {
+    Scaffold(containerColor = Color.Transparent, topBar = {
         TopAppBar(
             title = { Text(title) },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
         )
     }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when (page) {
                 "look" -> LookPage()
+                "design" -> DesignPage()
                 "fonts" -> FontsPage()
                 "notif" -> NotifPage()
                 "privacy" -> PrivacyPage()

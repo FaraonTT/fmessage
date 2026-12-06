@@ -21,7 +21,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -92,12 +92,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun FTheme(content: @Composable () -> Unit) {
     val c = LocalContext.current
-    val dark = when (Api.theme) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
-    }
+    val dark = appDark()
+    val design = Prefs.design
+    val own = Designs.scheme(design, dark)
     val base = when {
+        own != null -> own
         Api.dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
         else -> {
             val a = accents[Api.accent] ?: accents.getValue("violet")
@@ -112,13 +111,14 @@ fun FTheme(content: @Composable () -> Unit) {
             )
         }
     }
-    val cs = if (dark && Prefs.amoled) base.copy(background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black)
+    val cs = if (own == null && dark && Prefs.amoled) base.copy(background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black)
     else base
     val family = remember(Prefs.font) { Fonts.family(c, Prefs.font) }
     val typo = remember(family) { Typography().withFamily(family) }
+    val shapes = remember(design) { Designs.shapes(design) }
     val d = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.textScale)) {
-        MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), typography = typo, content = content)
+        MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), shapes = shapes, typography = typo, content = content)
     }
 }
 
@@ -171,7 +171,11 @@ fun App() {
         if (Prefs.secure) w?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else w?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    val design = Prefs.design
+    val darkNow = appDark()
+    // у не-Standard дизайнов экраны прозрачные, а фон рисует этот Box
+    Box(Modifier.fillMaxSize().then(if (design != "standard") Modifier.background(Designs.background(design, darkNow)) else Modifier)) {
+    Surface(Modifier.fillMaxSize(), color = if (design == "standard") MaterialTheme.colorScheme.background else Color.Transparent) {
         if (!logged) {
             AuthScreen { logged = true }
         } else {
@@ -212,6 +216,7 @@ fun App() {
                 }
             }
         }
+    }
     }
 }
 
