@@ -59,16 +59,17 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 | Файл | Что внутри |
 |---|---|
-| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, вкладки `Tab` (Чаты, Профиль, Настройки, Админ) |
+| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, пять вкладок `Tab` (Чаты, Обзор, Подарки, Игры, Профиль); Настройки и Админ-панель — страницы (`page:settings`, `page:admin`), открываются из Профиля |
 | `AuthScreen.kt` | Вход и регистрация по нику и паролю |
 | `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars` |
 | `ChatScreens.kt` | Список чатов, переписка (`Bubble`: ответы, редактирование, удаление, фото, статусы ✓/✓✓) |
 | `ChatUi.kt` | Время, разделители по дням, `ChatAvatar` |
 | `ProfileScreen.kt` | `ProfileView` (свой/чужой), `EditProfile`, `MusicRow`, загрузка медиа |
-| `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, магазин, `OtherProfile` |
+| `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, `GiftsContent` (вкладка Подарки), `GiftsPage` (та же обёртка со Scaffold), `OtherProfile` |
+| `NavStubs.kt` | `OverviewTab`, `GamesTab` — заглушки «в разработке» для fStories и fGames (update.md, п.3 и п.15), до их полноценной реализации |
 | `Collectible.kt` | Градиент и значок коллекционных, `prettyPhone`, `isCollectibleName`, `loadOwned` |
-| `SettingsScreen.kt` | Настройки, диалоги, страницы fPremium / fStars / FAQ (`PageHost`) |
-| `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog` |
+| `SettingsScreen.kt` | Настройки (принимает `isAdmin`, показывает раздел «Администрирование»), диалоги, страницы fPremium / fStars / FAQ (`PageHost`) |
+| `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog`; открывается как страница `page:admin`, доступна только `isAdmin` |
 | `Ui.kt` | `Appear`, `bounceClick`, `Section`, `NavRow`, `IconBadge`, `toast`, `Loading`, `LocalDockSpace` |
 | `AppIcon.kt` | Варианты значка приложения, переключение activity-alias, `IconDialog` |
 
@@ -109,6 +110,7 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - `Ui.kt` объявляет свой `CircularProgressIndicator()` без аргументов: он намеренно перекрывает material3 в файлах с `material3.*` и показывает `ContainedLoadingIndicator`.
 - `LoadingIndicator` в Material3 1.5.0 ещё экспериментальный: нужен `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
 - Значки: картинки лежат в `logo/`, шаг в `build.yml` копирует их в `res/drawable-nodpi` перед сборкой (в репозитории этой папки нет). LAUNCHER-фильтр только у activity-alias, не у `MainActivity`.
+- С 2.3 нижняя навигация — пять вкладок (`Tab`: Chats, Overview, Gifts, Games, Profile); Settings/Admin — не вкладки, а страницы (`page:settings`/`page:admin`) поверх `AnimatedContent` в `App()`, открываются из Профиля. `GiftsContent()` общий для вкладки и для `GiftsPage` (страница, оставлена ради кнопки «Магазин» в чужом/своём профиле). `OverviewTab`/`GamesTab` — временные заглушки «в разработке» до реализации fStories/fGames.
 
 ## Конфиги (копия состояния на момент версии 1.9; источник правды — сами файлы)
 
@@ -162,8 +164,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.9"
+        versionCode = 9
+        versionName = "2.3"
     }
     buildFeatures { compose = true }
     compileOptions {
