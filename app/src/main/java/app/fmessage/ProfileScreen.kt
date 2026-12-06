@@ -68,13 +68,6 @@ fun dateText(iso: String?): String? = iso?.let {
     runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd.MM.yyyy")) }.getOrDefault(it)
 }
 
-fun extraNameLabel(index: Int, hasMain: Boolean): String = when {
-    !hasMain -> "Коллекционное имя пользователя"
-    index == 0 -> "Второе имя пользователя"
-    index == 1 -> "Третье имя пользователя"
-    else -> "${index + 2}-е имя пользователя"
-}
-
 suspend fun uploadMedia(ctx: Context, uri: Uri, kind: String) {
     val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
     val bytes = withContext(Dispatchers.IO) {
@@ -207,6 +200,21 @@ fun InfoRow(
     )
 }
 
+/** Единая строка «Имя пользователя»: @основное · также @второе @третье */
+@Composable
+fun UsernamesRow(h: Handles) {
+    ListItem(
+        headlineContent = {
+            if (h.names.isEmpty()) Text("Не указано", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else HandleLine(h, LocalTextStyle.current)
+        },
+        supportingContent = { Text("Имя пользователя") },
+        leadingContent = { Icon(Icons.Outlined.AlternateEmail, null, tint = MaterialTheme.colorScheme.primary) },
+        trailingContent = if (h.names.any { it.second }) ({ CollectibleChip() }) else null,
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+    )
+}
+
 @Composable
 fun MusicRow(url: String, title: String, artist: String) {
     var playing by remember { mutableStateOf(false) }
@@ -253,6 +261,7 @@ fun ProfileView(
     var owned by remember(userId) { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(p) { if (userId != null) owned = ownedNames(userId) }
     val extra = owned.filter { !it.equals(username, ignoreCase = true) }
+    val handles = Handles(username, extra, collectibleName)
     var detail by remember { mutableStateOf<UserGift?>(null) }
     var allGifts by remember { mutableStateOf(false) }
     val ring: Brush = if (p.premium) Brush.sweepGradient(listOf(Color(0xFFFFC857), Color(0xFFFF8A5B), Color(0xFFFFC857)))
@@ -290,18 +299,11 @@ fun ProfileView(
                         Icon(Icons.Outlined.WorkspacePremium, "fPremium", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                if (username != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (collectibleName) {
-                            DiamondMark(14.dp, CollectibleColor)
-                            Spacer(Modifier.width(4.dp))
-                            Text("@$username", style = MaterialTheme.typography.titleMedium.copy(brush = CollectibleBrush), fontWeight = FontWeight.SemiBold)
-                        } else Text("@$username", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else if (mine && extra.isEmpty()) Text("Имя пользователя не задано", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (extra.isNotEmpty()) Text(
-                    (if (username != null) "также " else "") + extra.joinToString(", ") { "@$it" },
-                    style = MaterialTheme.typography.bodyMedium.copy(brush = CollectibleBrush), textAlign = TextAlign.Center
+                if (handles.names.isNotEmpty()) HandleLine(
+                    handles, MaterialTheme.typography.titleMedium, Modifier.fillMaxWidth(), align = TextAlign.Center
+                ) else if (mine) Text(
+                    "Имя пользователя не задано", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -327,16 +329,13 @@ fun ProfileView(
         val addr = p.str("address")
         val hrs = hoursText(p.hours)
         val phoneCollectible = phone?.startsWith("+0") == true
-        if (mine || phone != null || username != null || extra.isNotEmpty() || bd != null || about != null || addr != null || hrs != null) Appear {
+        if (mine || phone != null || handles.names.isNotEmpty() || bd != null || about != null || addr != null || hrs != null) Appear {
             Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
                 if (mine || phone != null) InfoRow(
                     Icons.Outlined.Phone, "Номер телефона",
                     phone?.let { if (phoneCollectible) prettyPhone(it) else it }, collectible = phoneCollectible
                 )
-                if (username != null || (mine && extra.isEmpty())) InfoRow(Icons.Outlined.AlternateEmail, "Имя пользователя", username?.let { "@$it" }, collectible = collectibleName)
-                extra.forEachIndexed { i, n ->
-                    InfoRow(Icons.Outlined.AlternateEmail, extraNameLabel(i, username != null), "@$n", collectible = true)
-                }
+                if (mine || handles.names.isNotEmpty()) UsernamesRow(handles)
                 if (mine || about != null) InfoRow(Icons.Outlined.Info, "О себе", about)
                 if (mine || bd != null) InfoRow(Icons.Outlined.Cake, "День рождения", bd)
                 if (mine) {
@@ -455,7 +454,7 @@ fun EditProfile(
                         }
                     }
                     Text(
-                        "Коллекционные имена уже видны в профиле под основным. Нажмите на имя, чтобы сделать его основным, затем «Сохранить»",
+                        "Коллекционные имена уже видны в профиле в строке «также @…». Нажмите на имя, чтобы сделать его основным, затем «Сохранить»",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
