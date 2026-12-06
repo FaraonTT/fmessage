@@ -14,7 +14,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -67,3 +73,41 @@ suspend fun loadOwned(): Pair<List<String>, List<String>> = runCatching {
     val m = Api.rows("collectible_numbers?owner_id=eq.${Api.uid}&select=number")
     ownedNames(Api.uid) to List(m.length()) { m.getJSONObject(it).getString("number") }
 }.getOrDefault(emptyList<String>() to emptyList<String>())
+
+/** Имена пользователя: основное (если задано) и дополнительные коллекционные, которыми он владеет */
+class Handles(val main: String?, val extra: List<String>, val mainCollectible: Boolean) {
+    /** все имена по порядку: (имя, коллекционное ли) */
+    val names: List<Pair<String, Boolean>>
+        get() = (if (main != null) listOf(main to mainCollectible) else emptyList()) + extra.map { it to true }
+}
+
+/**
+ * Одна строка в стиле Telegram: «@основное · также @второе @третье +1».
+ * Коллекционные имена с градиентом, основное — спокойным цветом; в compact показывается только «+N».
+ */
+@Composable
+fun HandleLine(
+    h: Handles, style: TextStyle, modifier: Modifier = Modifier,
+    compact: Boolean = false, align: TextAlign = TextAlign.Unspecified
+) {
+    val all = h.names
+    if (all.isEmpty()) return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val text = buildAnnotatedString {
+        fun name(n: Pair<String, Boolean>) {
+            if (n.second) withStyle(SpanStyle(brush = CollectibleBrush, fontWeight = FontWeight.SemiBold)) { append("@" + n.first) }
+            else withStyle(SpanStyle(color = muted)) { append("@" + n.first) }
+        }
+        name(all[0])
+        val rest = all.drop(1)
+        if (rest.isNotEmpty()) {
+            if (compact) withStyle(SpanStyle(color = muted)) { append(" +" + rest.size) }
+            else {
+                withStyle(SpanStyle(color = muted)) { append(" · также ") }
+                rest.take(2).forEachIndexed { i, n -> if (i > 0) append(" "); name(n) }
+                if (rest.size > 2) withStyle(SpanStyle(color = muted)) { append(" +" + (rest.size - 2)) }
+            }
+        }
+    }
+    Text(text, modifier, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align)
+}

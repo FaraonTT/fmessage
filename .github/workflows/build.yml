@@ -27,6 +27,40 @@ jobs:
           cp logo/default.jpg $d/icon_default.jpg
           cp logo/def-pixel.jpg $d/icon_def_pixel.jpg
           cp logo/new-corrupted.jpg $d/icon_new_corrupted.jpg
+      - name: Download fonts (SIL Open Font License, google/fonts)
+        run: |
+          d=app/src/main/assets/fonts
+          mkdir -p $d
+          base=https://raw.githubusercontent.com/google/fonts/main/ofl
+          get() {
+            if curl -fsSL --retry 3 -g -o "$d/$1.ttf" "$base/$2"; then
+              curl -fsSL --retry 3 -o "$d/$1-OFL.txt" "$base/${2%%/*}/OFL.txt" || true
+            else
+              echo "::warning::font $1 was not downloaded"; rm -f "$d/$1.ttf"
+            fi
+          }
+          get gsflex "googlesansflex/GoogleSansFlex%5BROND%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf"
+          get inter "inter/Inter%5Bopsz%2Cwght%5D.ttf"
+          get roboto "roboto/Roboto%5Bwdth%2Cwght%5D.ttf"
+          get opensans "opensans/OpenSans%5Bwdth%2Cwght%5D.ttf"
+          get montserrat "montserrat/Montserrat%5Bwght%5D.ttf"
+          get nunito "nunito/Nunito%5Bwght%5D.ttf"
+          get manrope "manrope/Manrope%5Bwght%5D.ttf"
+          get rubik "rubik/Rubik%5Bwght%5D.ttf"
+          get raleway "raleway/Raleway%5Bwght%5D.ttf"
+          get onest "onest/Onest%5Bwght%5D.ttf"
+          get golos "golostext/GolosText%5Bwght%5D.ttf"
+          get notosans "notosans/NotoSans%5Bwdth%2Cwght%5D.ttf"
+          get sourcesans3 "sourcesans3/SourceSans3%5Bwght%5D.ttf"
+          get exo2 "exo2/Exo2%5Bwght%5D.ttf"
+          get unbounded "unbounded/Unbounded%5Bwght%5D.ttf"
+          get comfortaa "comfortaa/Comfortaa%5Bwght%5D.ttf"
+          get lora "lora/Lora%5Bwght%5D.ttf"
+          get merriweather "merriweather/Merriweather%5Bopsz%2Cwdth%2Cwght%5D.ttf"
+          get playfair "playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf"
+          get jetbrains "jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf"
+          get caveat "caveat/Caveat%5Bwght%5D.ttf"
+          ls -la $d
       - run: gradle assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk fMessage.apk
       - uses: actions/upload-artifact@v7

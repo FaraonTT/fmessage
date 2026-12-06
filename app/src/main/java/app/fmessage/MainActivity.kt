@@ -114,9 +114,11 @@ fun FTheme(content: @Composable () -> Unit) {
     }
     val cs = if (dark && Prefs.amoled) base.copy(background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black)
     else base
+    val family = remember(Prefs.font) { Fonts.family(c, Prefs.font) }
+    val typo = remember(family) { Typography().withFamily(family) }
     val d = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.textScale)) {
-        MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), content = content)
+        MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), typography = typo, content = content)
     }
 }
 

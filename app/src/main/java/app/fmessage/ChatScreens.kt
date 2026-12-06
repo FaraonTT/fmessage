@@ -30,11 +30,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,10 +49,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
@@ -157,6 +163,7 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
     val name = Api.nicks[c.peer] ?: "…"
     val m = c.last
     val mine = m.from == Api.uid
+    val handles = Api.handles[c.peer]
     val preview = when {
         m.gift != null -> "🎁 Подарок"
         m.image != null && m.body.isEmpty() -> "📷 Фото"
@@ -171,11 +178,20 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
         },
         trailingContent = {
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    (if (mine) (if (m.readAt != null) "✓✓ " else "✓ ") else "") + listTime(m.at),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (c.unread > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (mine) {
+                        Icon(
+                            if (m.readAt != null) Icons.Filled.DoneAll else Icons.Filled.Done, null, Modifier.size(15.dp),
+                            tint = if (m.readAt != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        listTime(m.at),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (c.unread > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (c.unread > 0) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -187,36 +203,70 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
             }
         },
         content = {
-            Text(name + if (c.peer in Prefs.muted) " 🔕" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name + if (c.peer in Prefs.muted) " 🔕" else "", fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                )
+                if (handles != null && handles.names.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    HandleLine(handles, MaterialTheme.typography.labelSmall, compact = true)
+                }
+            }
         }
     )
 }
 
+/** Поиск: сначала находим человека и показываем его имена, потом открываем чат */
 @Composable
 fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     var n by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     val sc = rememberCoroutineScope()
+    fun find() {
+        busy = true
+        sc.launch {
+            val id = runCatching { Api.findUser(n) }.getOrNull()
+            when {
+                id == null -> err = "Не найден"
+                id == Api.uid -> err = "Это вы"
+                else -> { Api.loadPeer(id); found = id }
+            }
+            busy = false
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Новый чат") },
         text = {
-            Column {
-                OutlinedTextField(n, { n = it.lowercase().trim() }, label = { Text("Ник или коллекционное имя") }, singleLine = true)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    n, { v -> n = v.lowercase().trim().removePrefix("@"); found = null; err = "" },
+                    label = { Text("Ник или коллекционное имя") }, singleLine = true
+                )
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+                val f = found
+                if (f != null) Surface(
+                    onClick = { onOpen(f) }, shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ChatAvatar(f, Api.nicks[f] ?: "?", 44.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(Api.nicks[f] ?: "", fontWeight = FontWeight.SemiBold)
+                            Api.handles[f]?.let { HandleLine(it, MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                sc.launch {
-                    val id = runCatching { Api.findUser(n) }.getOrNull()
-                    when {
-                        id == null -> err = "Не найден"
-                        id == Api.uid -> err = "Это вы"
-                        else -> onOpen(id)
-                    }
-                }
-            }) { Text("Открыть") }
+            TextButton(enabled = !busy && n.length >= 3, onClick = { val f = found; if (f != null) onOpen(f) else find() }) {
+                Text(if (found != null) "Открыть" else "Найти")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
@@ -255,23 +305,41 @@ fun GiftNotice(m: Msg, peerName: String) {
                     Text(m.body, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    timeOf(m.at) + (if (mine) (if (m.readAt != null) " ✓✓" else " ✓") else ""),
-                    style = MaterialTheme.typography.labelSmall, color = muted
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(timeOf(m.at), style = MaterialTheme.typography.labelSmall, color = muted)
+                    if (mine) {
+                        Spacer(Modifier.width(4.dp))
+                        StatusMark(m, muted)
+                    }
+                }
             }
         }
     }
 }
 
+/** Статус своего сообщения: часы (отправляется), одна галочка (доставлено), две в цвете акцента (прочитано) */
+@Composable
+fun StatusMark(m: Msg, muted: Color) {
+    val icon = when {
+        m.id < 0 -> Icons.Outlined.Schedule
+        m.readAt != null -> Icons.Filled.DoneAll
+        else -> Icons.Filled.Done
+    }
+    Icon(icon, if (m.readAt != null) "Прочитано" else "Доставлено", Modifier.size(15.dp), tint = if (m.readAt != null) MaterialTheme.colorScheme.primary else muted)
+}
+
+/**
+ * Пузырь сообщения. Подряд идущие от одного автора собраны в группу (малый отступ, мелкие углы внутри),
+ * между группами большой отступ. Время и статус — в правом нижнем углу, на строке текста, если она есть.
+ */
 @Composable
 fun Bubble(
     m: Msg, first: Boolean, last: Boolean, peerName: String, byId: Map<Long, Msg>,
     onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onImage: (String) -> Unit
 ) {
     val me = m.from == Api.uid
-    val big = 22.dp
-    val small = 6.dp
+    val big = 20.dp
+    val small = 5.dp
     val tail = 4.dp
     val shape = if (me) RoundedCornerShape(
         topStart = big, topEnd = if (first) big else small, bottomStart = big, bottomEnd = if (last) tail else small
@@ -284,17 +352,19 @@ fun Bubble(
     val quoted = m.replyTo?.let { byId[it] }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
     var reveal by remember(img) { mutableStateOf(false) }
+    // невидимый хвост резервирует место под время, поэтому оно не наезжает на текст
+    val tailSpace = Char(160).toString().repeat(8 + (if (me) 4 else 0) + (if (m.edited) 11 else 0))
     Box(
-        Modifier.fillMaxWidth().padding(top = if (first) 6.dp else 0.dp),
+        Modifier.fillMaxWidth().padding(top = if (first) 10.dp else 2.dp),
         contentAlignment = if (me) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Box {
             Surface(
                 shape = shape,
-                modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { if (m.id > 0) menu = true }),
+                modifier = Modifier.widthIn(max = 320.dp).combinedClickable(onClick = {}, onLongClick = { if (m.id > 0) menu = true }),
                 color = if (me) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
-                Column(Modifier.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 4.dp)) {
+                Column(Modifier.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 5.dp)) {
                     if (quoted != null) Row(Modifier.padding(bottom = 4.dp).height(IntrinsicSize.Min)) {
                         Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
                         Spacer(Modifier.width(6.dp))
@@ -317,17 +387,21 @@ fun Bubble(
                             contentScale = ContentScale.Fit
                         ) else OutlinedButton(onClick = { reveal = true }) { Text("📷 Загрузить фото") }
                     }
-                    if (m.body.isNotEmpty()) Text(m.body, style = MaterialTheme.typography.bodyLarge)
-                    Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                        if (m.edited) Text("изменено ", style = MaterialTheme.typography.labelSmall, color = muted)
-                        Text(timeOf(m.at), style = MaterialTheme.typography.labelSmall, color = muted)
-                        if (me) {
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                if (m.id < 0) "…" else if (m.readAt != null) "✓✓" else "✓",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (m.readAt != null) MaterialTheme.colorScheme.primary else muted
-                            )
+                    Box {
+                        if (m.body.isNotEmpty()) Text(
+                            buildAnnotatedString {
+                                append(m.body)
+                                withStyle(SpanStyle(color = Color.Transparent)) { append(tailSpace) }
+                            },
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Row(Modifier.align(Alignment.BottomEnd), verticalAlignment = Alignment.CenterVertically) {
+                            if (m.edited) Text("изменено ", style = MaterialTheme.typography.labelSmall, color = muted)
+                            Text(timeOf(m.at), style = MaterialTheme.typography.labelSmall, color = muted)
+                            if (me) {
+                                Spacer(Modifier.width(3.dp))
+                                StatusMark(m, muted)
+                            }
                         }
                     }
                 }
@@ -366,6 +440,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     val st = rememberLazyListState()
     val sc = rememberCoroutineScope()
     val name = Api.nicks[peer] ?: ""
+    val handles = Api.handles[peer]
     val all = remember(msgs, pending) { msgs + pending }
     val rows = remember(all) { buildRows(all) }
     val byId = remember(all) { all.associateBy { it.id } }
@@ -433,10 +508,11 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text(
-                                if (blocked) "в чёрном списке" else "профиль",
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (blocked) Text(
+                                "в чёрном списке", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            ) else if (handles != null && handles.names.isNotEmpty()) HandleLine(handles, MaterialTheme.typography.labelSmall)
+                            else Text("профиль", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
