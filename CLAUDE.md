@@ -59,9 +59,10 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 | Файл | Что внутри |
 |---|---|
-| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, пять вкладок дока `Tab` (Чаты, Обзор, Игры, Профиль, Настройки); Подарки, Админ-панель и добавление аккаунта — страницы (`page:gifts`, `page:admin`, `page:addaccount`); весь экран обёрнут в `key(Api.accountEpoch)`, поэтому при смене аккаунта всё загружается заново |
+| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, пять вкладок дока `Tab` (Чаты, Обзор, Игры, Профиль, Настройки); внутри вкладки «Чаты» полоса `GroupsStrip` над `ChatsScreen`; маршруты `user:`, `chat:`, `group:` и страницы (`page:gifts`, `page:admin`, `page:addaccount`, остальные — `PageHost`); весь экран обёрнут в `key(Api.accountEpoch)`, поэтому при смене аккаунта всё загружается заново |
 | `AuthScreen.kt` | Вход и регистрация только по нику и паролю; с `onBack` — экран «Добавить аккаунт» |
 | `Accounts.kt` | `AccountBar`: полоса аккаунтов над настройками (переключение и «Добавить») |
+| `Groups.kt` | Группы и каналы (SQL v10): `GroupsStrip` (мои чаты, создать, вступить по адресу), `GroupChat` (переписка, опрос раз в 3 с, удалить/покинуть) |
 | `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars`; несколько аккаунтов (`accounts`, `accountLimit`, `switchTo`, `setPremium`, `accountEpoch`; список хранится в SharedPreferences ключ `accs`) |
 | `ChatScreens.kt` | Список чатов, переписка (`Bubble`: ответы, редактирование, удаление, фото, статусы ✓/✓✓) |
 | `ChatUi.kt` | Время, разделители по дням, `ChatAvatar` |
@@ -87,13 +88,15 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 ## База данных
 
-Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels`, `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`. Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
+Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels` (канал, привязанный к профилю), `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`, `group_chats` / `group_members` / `group_messages` (группы и каналы, v10; не путать с `channels`). Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
 
-Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_set_premium`, `admin_grant_stars`, `send_gift`, `mark_read`, `edit_message`.
+Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_set_premium`, `admin_grant_stars`, `send_gift`, `mark_read`, `edit_message`, `is_chat_member`, `can_post_chat`, `create_chat`, `join_by_slug`.
 
-Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql`.
+Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql` → `v10_groups.sql`.
 
 Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`, вручную их нельзя вставить, изменить или удалить.
+
+Группы и каналы (2.5): группа — пишут все участники, канал — только владелец (`can_post_chat`). Создание и вступление по адресу только через RPC `create_chat` / `join_by_slug` (прямой INSERT в `group_chats`/`group_members` запрещён RLS). Лимит 10 групп/каналов на владельца. Вверху вкладки «Чаты» полоса чипов (`GroupsStrip`). Не сделано: список участников, инвайт-ссылки, медиа, счётчики непрочитанных, уведомления, сообщества.
 
 Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен** (с 2.4 регистрация только по нику и паролю: на служебную почту письмо не придёт, а v8 удаляет неподтверждённые аккаунты через 3 часа), регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
 
@@ -174,8 +177,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.4"
+        versionCode = 11
+        versionName = "2.5"
     }
     buildFeatures { compose = true }
     compileOptions {

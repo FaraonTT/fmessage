@@ -132,6 +132,7 @@ fun App() {
     var logged by remember { mutableStateOf(Api.token.isNotEmpty()) }
     var tab by remember { mutableStateOf(Tab.Chats) }
     var peer by remember { mutableStateOf<String?>(null) }
+    var group by remember { mutableStateOf<Long?>(null) }
     var page by remember { mutableStateOf<String?>(null) }
     var viewUser by remember { mutableStateOf<String?>(null) }
     var isAdmin by remember { mutableStateOf(false) }
@@ -159,11 +160,11 @@ fun App() {
         } else isAdmin = false
     }
     // при смене аккаунта открытые экраны закрываются
-    LaunchedEffect(epoch) { tab = Tab.Chats; peer = null; page = null; viewUser = null }
+    LaunchedEffect(epoch) { tab = Tab.Chats; peer = null; group = null; page = null; viewUser = null }
     // выход: по кнопке, при отзыве сеанса или удалении аккаунта (если остались другие аккаунты, активным становится следующий)
     LaunchedEffect(Api.sessionEnds) {
         if (logged && Api.token.isEmpty()) {
-            logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null
+            logged = false; tab = Tab.Chats; peer = null; group = null; page = null; viewUser = null
             NotifyService.sync(ctx)
             Notifier.cancelAll(ctx)
         }
@@ -171,7 +172,7 @@ fun App() {
     LaunchedEffect(NavRequest.peer, logged) {
         val r = NavRequest.peer
         if (r != null && logged) {
-            peer = r; viewUser = null; page = null
+            peer = r; group = null; viewUser = null; page = null
             NavRequest.peer = null
         }
     }
@@ -189,14 +190,16 @@ fun App() {
             AuthScreen { logged = true }
         } else {
             val p = peer
+            val g = group
             val pg = page
             val vu = viewUser
-            BackHandler(enabled = vu != null || p != null || pg != null) {
-                if (vu != null) viewUser = null else if (pg != null) page = null else peer = null
+            BackHandler(enabled = vu != null || p != null || g != null || pg != null) {
+                if (vu != null) viewUser = null else if (pg != null) page = null else if (g != null) group = null else peer = null
             }
             val route = when {
                 vu != null -> "user:$vu"
                 p != null -> "chat:$p"
+                g != null -> "group:$g"
                 pg != null -> "page:$pg"
                 else -> "home"
             }
@@ -218,6 +221,7 @@ fun App() {
                             val id = k.removePrefix("chat:")
                             ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
                         }
+                        k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
                         k == "page:gifts" -> GiftsPage { page = null }
                         k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
                         k == "page:admin" -> Scaffold(topBar = {
@@ -228,8 +232,8 @@ fun App() {
                         }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
                         k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
                         else -> Home(
-                            tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
-                            onLogout = { sc.launch { Api.signOut() } }
+                            tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onGroup = { group = it },
+                            onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
                         )
                     }
                 }
@@ -241,7 +245,7 @@ fun App() {
 
 @Composable
 fun Home(
-    tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit,
+    tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onGroup: (Long) -> Unit,
     onPage: (String) -> Unit, onLogout: () -> Unit
 ) {
     val dock = 96.dp
@@ -255,7 +259,10 @@ fun Home(
                     label = "tabs"
                 ) { t ->
                     when (t) {
-                        Tab.Chats -> ChatsScreen(onOpen)
+                        Tab.Chats -> Column(Modifier.fillMaxSize()) {
+                            GroupsStrip(onGroup)
+                            Box(Modifier.weight(1f)) { ChatsScreen(onOpen) }
+                        }
                         Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
                         Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
                         Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
