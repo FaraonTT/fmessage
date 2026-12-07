@@ -63,15 +63,16 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 | `AuthScreen.kt` | Вход и регистрация только по нику и паролю; с `onBack` — экран «Добавить аккаунт» |
 | `Accounts.kt` | `AccountBar`: полоса аккаунтов над настройками (переключение и «Добавить») |
 | `Groups.kt` | Группы и каналы (SQL v10): `GroupsStrip` (мои чаты, создать, вступить по адресу), `GroupChat` (переписка, опрос раз в 3 с, удалить/покинуть) |
+| `Games.kt` | fGames (SQL v11): `GamesTab` — меню, крестики-нолики с другом (`TttList`, `TttBoard`, опрос 2 с), Memory, Угадай слово, Reaction, статистика и таблица лучших; внутренняя навигация — строковое состояние `screen` + `BackHandler` |
 | `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars`; несколько аккаунтов (`accounts`, `accountLimit`, `switchTo`, `setPremium`, `accountEpoch`; список хранится в SharedPreferences ключ `accs`) |
 | `ChatScreens.kt` | Список чатов, переписка (`Bubble`: ответы, редактирование, удаление, фото, статусы ✓/✓✓) |
 | `ChatUi.kt` | Время, разделители по дням, `ChatAvatar` |
 | `ProfileScreen.kt` | `ProfileView` (свой/чужой), `EditProfile`, `MusicRow`, загрузка медиа |
 | `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, `GiftsContent` (магазин и мои подарки), `GiftsPage` (обёртка со Scaffold, страница `page:gifts`), `OtherProfile` |
-| `NavStubs.kt` | `OverviewTab`, `GamesTab` — заглушки «в разработке» для fStories и fGames (update.md, п.3 и п.15), до их полноценной реализации |
+| `NavStubs.kt` | `OverviewTab` — заглушка «в разработке» для fStories (update.md, п.13), до её полноценной реализации |
 | `Collectible.kt` | Градиент и значок коллекционных, `prettyPhone`, `isCollectibleName`, `loadOwned` |
-| `SettingsScreen.kt` | Настройки (принимает `isAdmin`, показывает раздел «Администрирование»), диалоги, страницы fPremium / fStars / FAQ (`PageHost`) |
-| `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog`; открывается как страница `page:admin`, доступна только `isAdmin` |
+| `SettingsScreen.kt` | Настройки (принимает `isAdmin`, показывает раздел «Администрирование»), диалоги, страницы fPremium / fStars / FAQ (`PageHost`), `HeroCard` |
+| `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog` (общая форма «поля → запрос», используется и в Groups/Games), `bad()`; открывается как страница `page:admin`, доступна только `isAdmin` |
 | `Ui.kt` | `Appear`, `bounceClick`, `Section`, `NavRow`, `IconBadge`, `toast`, `Loading`, `LocalDockSpace` |
 | `AppIcon.kt` | Варианты значка приложения, переключение activity-alias, `IconDialog` |
 
@@ -88,15 +89,17 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 ## База данных
 
-Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels` (канал, привязанный к профилю), `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`, `group_chats` / `group_members` / `group_messages` (группы и каналы, v10; не путать с `channels`). Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
+Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels` (канал, привязанный к профилю), `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`, `group_chats` / `group_members` / `group_messages` (группы и каналы, v10; не путать с `channels`), `ttt_games` / `game_results` (игры, v11). Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
 
-Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_set_premium`, `admin_grant_stars`, `send_gift`, `mark_read`, `edit_message`, `is_chat_member`, `can_post_chat`, `create_chat`, `join_by_slug`.
+Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_grant_stars`, `admin_set_premium`, `send_gift`, `mark_read`, `edit_message`, `is_chat_member`, `can_post_chat`, `create_chat`, `join_by_slug`, `ttt_start`, `ttt_move`, `game_submit`, `game_leaderboard`.
 
-Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql` → `v10_groups.sql`.
+Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql` → `v10_groups.sql` → `v11_games.sql`.
 
 Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`, вручную их нельзя вставить, изменить или удалить.
 
 Группы и каналы (2.5): группа — пишут все участники, канал — только владелец (`can_post_chat`). Создание и вступление по адресу только через RPC `create_chat` / `join_by_slug` (прямой INSERT в `group_chats`/`group_members` запрещён RLS). Лимит 10 групп/каналов на владельца. Вверху вкладки «Чаты» полоса чипов (`GroupsStrip`). Не сделано: список участников, инвайт-ссылки, медиа, счётчики непрочитанных, уведомления, сообщества.
+
+Игры (2.6): крестики-нолики — прямой INSERT/UPDATE в `ttt_games` запрещён, всё через `ttt_start`/`ttt_move` (сервер проверяет очередь, клетку, победу и ничью и пишет `game_results`). Результаты Memory/Слово/Reaction пишет клиент через `game_submit` (сервер проверяет диапазоны и частоту, но не честность игры). Таблица лучших — глобальный топ-10 (`game_leaderboard`), списка друзей в проекте нет. Не сделано: приглашения из чата, уведомления о ходе, другие игры, достижения.
 
 Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен** (с 2.4 регистрация только по нику и паролю: на служебную почту письмо не придёт, а v8 удаляет неподтверждённые аккаунты через 3 часа), регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
 
@@ -121,9 +124,10 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - `Ui.kt` объявляет свой `CircularProgressIndicator()` без аргументов: он намеренно перекрывает material3 в файлах с `material3.*` и показывает `ContainedLoadingIndicator`.
 - `LoadingIndicator` в Material3 1.5.0 ещё экспериментальный: нужен `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
 - Значки: картинки лежат в `logo/`, шаг в `build.yml` копирует их в `res/drawable-nodpi` перед сборкой (в репозитории этой папки нет). LAUNCHER-фильтр только у activity-alias, не у `MainActivity`.
-- Док из пяти вкладок (`Tab`: Chats, Overview, Games, Profile, Settings); Подарки и Админ-панель — не вкладки, а страницы (`page:gifts`/`page:admin`) поверх `AnimatedContent` в `App()`. `OverviewTab`/`GamesTab` — временные заглушки «в разработке» до реализации fStories/fGames.
+- Док из пяти вкладок (`Tab`: Chats, Overview, Games, Profile, Settings); Подарки и Админ-панель — не вкладки, а страницы (`page:gifts`/`page:admin`) поверх `AnimatedContent` в `App()`. `OverviewTab` — временная заглушка «в разработке» до реализации fStories.
 - В `App()` не называть локальную переменную `key`: она перекрывает функцию Compose `key(...)` (сейчас маршрут хранится в `route`).
 - В странице «Аккаунт и устройства» (`AccountPage`) остался раздел «Почта» (привязка почты по коду): он не влияет на вход по нику.
+- Не писать `x?.let { ...; state = v }` для смены состояния с иначе-веткой: читаемее и надёжнее `val x = ...; if (x != null) {...} else ...`.
 
 ## Конфиги (копия состояния на момент версии 1.9; источник правды — сами файлы)
 
@@ -177,8 +181,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.5"
+        versionCode = 12
+        versionName = "2.6"
     }
     buildFeatures { compose = true }
     compileOptions {
