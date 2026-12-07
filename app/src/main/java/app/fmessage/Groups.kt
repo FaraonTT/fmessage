@@ -26,9 +26,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** Группа (пишут все) или канал (пишет только владелец). Таблицы group_chats / group_members / group_messages (SQL v10). */
 data class GChat(val id: Long, val kind: String, val title: String, val slug: String, val owner: String) {
@@ -52,10 +49,6 @@ private suspend fun loadGroupMessages(id: Long): List<GMsg>? = runCatching {
         GMsg(o.getLong("id"), o.getString("sender_id"), o.optJSONObject("sender")?.optString("nick") ?: "?", o.getString("body"), o.getString("created_at"))
     }.reversed()
 }.getOrNull()
-
-private fun timeOf(iso: String): String = runCatching {
-    OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-}.getOrDefault("")
 
 /** Полоса вверху вкладки «Чаты»: мои группы и каналы, создание и вступление по адресу */
 @Composable
