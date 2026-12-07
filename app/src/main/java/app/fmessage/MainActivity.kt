@@ -50,13 +50,13 @@ val accents = linkedMapOf(
     "rose" to Accent(0xFFB0295F, 0xFFFFB0CC, 0xFFFFD9E3, 0xFF8E1047)
 )
 
-/** Пять основных разделов приложения (update.md, п.3). Настройки и Админ-панель — страницы из Профиля. */
+/** Пять вкладок дока: Чаты, Обзор, Игры, Профиль, Настройки. Подарки и Админ-панель — страницы (из Профиля и Настроек). */
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
     Overview("Обзор", Icons.Filled.Explore, Icons.Outlined.Explore),
-    Gifts("Подарки", Icons.Filled.CardGiftcard, Icons.Outlined.CardGiftcard),
     Games("Игры", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports),
-    Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person)
+    Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person),
+    Settings("Настройки", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -135,9 +135,11 @@ fun App() {
     var page by remember { mutableStateOf<String?>(null) }
     var viewUser by remember { mutableStateOf<String?>(null) }
     var isAdmin by remember { mutableStateOf(false) }
+    val epoch = Api.accountEpoch
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { NotifyService.sync(ctx) }
-    LaunchedEffect(logged) {
+    LaunchedEffect(logged, epoch) {
         if (logged) {
+            isAdmin = false
             Api.registerDevice()
             if (Api.token.isEmpty()) return@LaunchedEffect
             NotifyService.sync(ctx)
@@ -148,13 +150,17 @@ fun App() {
             isAdmin = Api.nick == "void_fworld" && runCatching {
                 Api.rows("profiles?id=eq.${Api.uid}&select=is_admin").getJSONObject(0).getBoolean("is_admin")
             }.getOrDefault(false)
+            // от fPremium зависит лимит аккаунтов (3 или 4)
+            Api.profile()?.let { Api.setPremium(it.premium) }
             while (true) {
                 delay(15000)
                 if (Api.revoked()) Api.logout()
             }
         } else isAdmin = false
     }
-    // выход: по кнопке, при отзыве сеанса или удалении аккаунта
+    // при смене аккаунта открытые экраны закрываются
+    LaunchedEffect(epoch) { tab = Tab.Chats; peer = null; page = null; viewUser = null }
+    // выход: по кнопке, при отзыве сеанса или удалении аккаунта (если остались другие аккаунты, активным становится следующий)
     LaunchedEffect(Api.sessionEnds) {
         if (logged && Api.token.isEmpty()) {
             logged = false; tab = Tab.Chats; peer = null; page = null; viewUser = null
@@ -188,40 +194,44 @@ fun App() {
             BackHandler(enabled = vu != null || p != null || pg != null) {
                 if (vu != null) viewUser = null else if (pg != null) page = null else peer = null
             }
-            val key = when {
+            val route = when {
                 vu != null -> "user:$vu"
                 p != null -> "chat:$p"
                 pg != null -> "page:$pg"
                 else -> "home"
             }
-            AnimatedContent(
-                targetState = key,
-                transitionSpec = {
-                    (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith fadeOut(tween(140))
-                },
-                label = "root"
-            ) { k ->
-                when {
-                    k.startsWith("user:") -> {
-                        val id = k.removePrefix("user:")
-                        OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
-                    }
-                    k.startsWith("chat:") -> {
-                        val id = k.removePrefix("chat:")
-                        ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
-                    }
-                    k == "page:gifts" -> GiftsPage { page = null }
-                    k == "page:settings" -> SettingsScreen(isAdmin, onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } })
-                    k == "page:admin" -> Scaffold(topBar = {
-                        TopAppBar(
-                            title = { Text("Админ-панель") },
-                            navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+            // key: после смены аккаунта все экраны создаются заново и загружают данные нового аккаунта
+            key(epoch) {
+                AnimatedContent(
+                    targetState = route,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith fadeOut(tween(140))
+                    },
+                    label = "root"
+                ) { k ->
+                    when {
+                        k.startsWith("user:") -> {
+                            val id = k.removePrefix("user:")
+                            OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
+                        }
+                        k.startsWith("chat:") -> {
+                            val id = k.removePrefix("chat:")
+                            ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
+                        }
+                        k == "page:gifts" -> GiftsPage { page = null }
+                        k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
+                        k == "page:admin" -> Scaffold(topBar = {
+                            TopAppBar(
+                                title = { Text("Админ-панель") },
+                                navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+                            )
+                        }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
+                        k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
+                        else -> Home(
+                            tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it },
+                            onLogout = { sc.launch { Api.signOut() } }
                         )
-                    }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
-                    k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
-                    else -> Home(
-                        tab = tab, onTab = { tab = it }, onOpen = { peer = it }, onPage = { page = it }
-                    )
+                    }
                 }
             }
         }
@@ -230,7 +240,10 @@ fun App() {
 }
 
 @Composable
-fun Home(tab: Tab, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (String) -> Unit) {
+fun Home(
+    tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit,
+    onPage: (String) -> Unit, onLogout: () -> Unit
+) {
     val dock = 96.dp
     Scaffold { pad ->
         Box(Modifier.fillMaxSize()) {
@@ -244,9 +257,12 @@ fun Home(tab: Tab, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onPage: (Stri
                     when (t) {
                         Tab.Chats -> ChatsScreen(onOpen)
                         Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
-                        Tab.Gifts -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GiftsContent() }
                         Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
-                        Tab.Profile -> ProfileScreen(onPage) { onPage("settings") }
+                        Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
+                        Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
+                            AccountBar(onAdd = { onPage("addaccount") })
+                            Box(Modifier.weight(1f)) { SettingsScreen(isAdmin, onPage, onLogout) }
+                        }
                     }
                 }
             }

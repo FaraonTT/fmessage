@@ -24,6 +24,9 @@ data class Msg(
 
 data class ChatPreview(val peer: String, val last: Msg, val unread: Int)
 
+/** Сохранённый на устройстве аккаунт (токены лежат только в SharedPreferences) */
+data class Acc(val uid: String, val nick: String, val premium: Boolean)
+
 class Profile(private val j: JSONObject) {
     fun str(k: String): String? = if (j.isNull(k)) null else j.optString(k).ifEmpty { null }
     fun long(k: String): Long? = if (j.isNull(k)) null else j.optLong(k)
@@ -61,6 +64,13 @@ object Api {
     var accent by mutableStateOf("violet")
     /** растёт при каждом выходе: экран следит за этим, даже если выход случился в фоне */
     var sessionEnds by mutableStateOf(0)
+    /** растёт при смене активного аккаунта: экраны пересоздаются и загружают данные заново */
+    var accountEpoch by mutableStateOf(0)
+    /** все аккаунты этого устройства (активный тоже) */
+    var accounts by mutableStateOf<List<Acc>>(emptyList())
+
+    /** 3 аккаунта, а если на одном из них есть fPremium, то 4 (проверка только в приложении) */
+    val accountLimit: Int get() = if (accounts.any { it.premium }) 4 else 3
 
     fun init(c: Context) {
         if (::p.isInitialized) return
@@ -73,6 +83,9 @@ object Api {
         theme = p.getString("theme", "system")!!
         dynamic = p.getBoolean("dyn", true)
         accent = p.getString("acc", "violet")!!
+        // старые версии хранили один аккаунт: переносим его в список
+        val a = readAccs()
+        if (a.length() == 0 && uid.isNotEmpty() && token.isNotEmpty()) upsert() else writeAccs(a)
     }
 
     fun setLook(t: String = theme, d: Boolean = dynamic, a: String = accent) {
@@ -80,15 +93,91 @@ object Api {
         p.edit().putString("theme", t).putBoolean("dyn", d).putString("acc", a).apply()
     }
 
-    private fun save() {
-        p.edit().putString("t", token).putString("r", refresh).putString("u", uid).putString("n", nick).apply()
+    // ---- несколько аккаунтов ----
+    private fun readAccs(): JSONArray = runCatching { JSONArray(p.getString("accs", "[]")) }.getOrDefault(JSONArray())
+
+    private fun writeAccs(a: JSONArray) {
+        p.edit().putString("accs", a.toString()).apply()
+        accounts = List(a.length()) {
+            val o = a.getJSONObject(it)
+            Acc(o.getString("u"), o.getString("n"), o.optBoolean("p"))
+        }
     }
 
+    /** Записывает текущий аккаунт (токены, ник, устройство) в список */
+    @Synchronized
+    private fun upsert() {
+        if (uid.isEmpty() || token.isEmpty()) return
+        val a = readAccs()
+        var found = false
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.getString("u") == uid) {
+                o.put("n", nick).put("t", token).put("r", refresh).put("d", devId)
+                found = true
+            }
+        }
+        if (!found) a.put(JSONObject().put("u", uid).put("n", nick).put("t", token).put("r", refresh).put("d", devId).put("p", false))
+        writeAccs(a)
+    }
+
+    private fun activate(o: JSONObject) {
+        token = o.getString("t"); refresh = o.getString("r"); uid = o.getString("u"); nick = o.getString("n"); devId = o.optString("d")
+        p.edit().putString("t", token).putString("r", refresh).putString("u", uid).putString("n", nick).putString("dev", devId).apply()
+    }
+
+    /** Переключает активный аккаунт; экраны перезагрузятся по accountEpoch */
+    @Synchronized
+    fun switchTo(id: String): Boolean {
+        if (id == uid) return true
+        upsert()
+        val a = readAccs()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.getString("u") == id) {
+                nicks.clear(); avatars.clear(); handles.clear(); giftTitles.clear()
+                activate(o)
+                accountEpoch++
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Запоминает, есть ли у активного аккаунта fPremium (нужно для лимита аккаунтов) */
+    @Synchronized
+    fun setPremium(on: Boolean) {
+        val a = readAccs()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.getString("u") == uid) o.put("p", on)
+        }
+        writeAccs(a)
+    }
+
+    private fun save() {
+        p.edit().putString("t", token).putString("r", refresh).putString("u", uid).putString("n", nick).apply()
+        upsert()
+    }
+
+    /** Выход из активного аккаунта: если есть другие, приложение переключается на следующий */
+    @Synchronized
     fun logout() {
-        token = ""; refresh = ""; uid = ""; nick = ""; devId = ""
-        nicks.clear(); avatars.clear(); handles.clear()
-        save(); p.edit().remove("dev").apply()
-        sessionEnds++
+        val gone = uid
+        nicks.clear(); avatars.clear(); handles.clear(); giftTitles.clear()
+        val rest = JSONArray()
+        val a = readAccs()
+        for (i in 0 until a.length()) if (a.getJSONObject(i).getString("u") != gone) rest.put(a.getJSONObject(i))
+        if (gone.isNotEmpty() && rest.length() > 0) {
+            writeAccs(rest)
+            activate(rest.getJSONObject(0))
+            accountEpoch++
+        } else {
+            writeAccs(JSONArray())
+            token = ""; refresh = ""; uid = ""; nick = ""; devId = ""
+            p.edit().putString("t", "").putString("r", "").putString("u", "").putString("n", "").remove("dev").apply()
+            sessionEnds++
+        }
     }
 
     private fun req(m: String, path: String, body: JSONObject?, auth: Boolean, extra: Map<String, String>): Pair<Int, String> {
@@ -131,7 +220,7 @@ object Api {
         return when {
             r.first == 429 || "rate limit" in l -> "Слишком много попыток. Подождите немного"
             "invalid login" in l -> "Неверный логин или пароль"
-            "already registered" in l || "already been registered" in l -> "Эта почта уже зарегистрирована"
+            "already registered" in l || "already been registered" in l -> "Этот ник уже зарегистрирован"
             "database error" in l -> "Ник занят или недопустим"
             "expired" in l || ("invalid" in l && "token" in l) -> "Неверный или просроченный код"
             "password" in l && "should" in l -> "Пароль слишком простой"
@@ -141,34 +230,41 @@ object Api {
         }
     }
 
-    /** Принимает ответ с сеансом: сохраняет токены и подтягивает ник из профиля */
+    /** Принимает ответ с сеансом: сохраняет токены и подтягивает ник из профиля. При неудаче возвращает прежний аккаунт */
     private fun grant(r: Pair<Int, String>): AuthRes {
         if (r.first !in 200..299) return AuthRes.Fail(authError(r))
         val j = JSONObject(r.second)
         if (!j.has("access_token")) return AuthRes.Fail("Сервер не выдал сеанс")
+        val pt = token; val pr = refresh; val pu = uid; val pn = nick
         token = j.getString("access_token"); refresh = j.getString("refresh_token")
         uid = j.getJSONObject("user").getString("id")
         val a = runCatching { JSONArray(call("GET", "/rest/v1/profiles?id=eq.$uid&select=nick").second) }.getOrNull()
         if (a == null || a.length() == 0) {
-            token = ""; refresh = ""; uid = ""
+            token = pt; refresh = pr; uid = pu; nick = pn
             return AuthRes.Fail("Профиль не найден. Выполнен ли SQL v8?")
         }
         nick = a.getJSONObject(0).getString("nick")
+        if (uid != pu) {
+            // устройство принадлежало прежнему аккаунту: для этого зарегистрируется новое
+            devId = ""; p.edit().remove("dev").apply()
+            nicks.clear(); avatars.clear(); handles.clear(); giftTitles.clear()
+        }
         save()
         return AuthRes.Ok
     }
 
-    /** Регистрация: ник, почта, пароль. Дальше на почту приходит код подтверждения */
-    suspend fun signUp(n: String, email: String, pw: String): AuthRes = withContext(Dispatchers.IO) {
+    /** Регистрация только по нику и паролю: служебная почта ник@fmessage.app (в Supabase должно быть выключено Confirm email) */
+    suspend fun signUp(n: String, pw: String): AuthRes = withContext(Dispatchers.IO) {
         try {
+            val email = "$n@fmessage.app"
             val free = req("POST", "/rest/v1/rpc/nick_free", JSONObject().put("p_nick", n), false, emptyMap())
             if (free.first in 200..299 && free.second.trim() == "false") return@withContext AuthRes.Fail("Ник занят или недопустим")
             val body = JSONObject().put("email", email).put("password", pw).put("data", JSONObject().put("nick", n))
             val r = req("POST", "/auth/v1/signup", body, false, emptyMap())
             when {
                 r.first !in 200..299 -> AuthRes.Fail(authError(r))
-                JSONObject(r.second).has("access_token") -> grant(r) // подтверждение почты выключено в Supabase
-                else -> AuthRes.Code(email)
+                JSONObject(r.second).has("access_token") -> grant(r)
+                else -> AuthRes.Code(email) // Confirm email включён в Supabase
             }
         } catch (e: Exception) { AuthRes.Fail("Нет сети") }
     }
@@ -324,6 +420,7 @@ object Api {
                 val r = rest("POST", "devices", JSONObject().put("name", Build.MODEL).put("platform", "Android ${Build.VERSION.RELEASE}"), "return=representation")
                 val id = JSONArray(r.second).getJSONObject(0).getString("id")
                 devId = id; p.edit().putString("dev", id).apply()
+                upsert()
             }
         }
     }

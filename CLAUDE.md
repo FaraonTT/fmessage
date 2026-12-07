@@ -59,13 +59,14 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 | Файл | Что внутри |
 |---|---|
-| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, пять вкладок `Tab` (Чаты, Обзор, Подарки, Игры, Профиль); Настройки и Админ-панель — страницы (`page:settings`, `page:admin`), открываются из Профиля |
-| `AuthScreen.kt` | Вход и регистрация по нику и паролю |
-| `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars` |
+| `MainActivity.kt` | Activity, тема `FTheme` + `accents`, навигация `App`/`Home`, пять вкладок дока `Tab` (Чаты, Обзор, Игры, Профиль, Настройки); Подарки, Админ-панель и добавление аккаунта — страницы (`page:gifts`, `page:admin`, `page:addaccount`); весь экран обёрнут в `key(Api.accountEpoch)`, поэтому при смене аккаунта всё загружается заново |
+| `AuthScreen.kt` | Вход и регистрация только по нику и паролю; с `onBack` — экран «Добавить аккаунт» |
+| `Accounts.kt` | `AccountBar`: полоса аккаунтов над настройками (переключение и «Добавить») |
+| `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars`; несколько аккаунтов (`accounts`, `accountLimit`, `switchTo`, `setPremium`, `accountEpoch`; список хранится в SharedPreferences ключ `accs`) |
 | `ChatScreens.kt` | Список чатов, переписка (`Bubble`: ответы, редактирование, удаление, фото, статусы ✓/✓✓) |
 | `ChatUi.kt` | Время, разделители по дням, `ChatAvatar` |
 | `ProfileScreen.kt` | `ProfileView` (свой/чужой), `EditProfile`, `MusicRow`, загрузка медиа |
-| `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, `GiftsContent` (вкладка Подарки), `GiftsPage` (та же обёртка со Scaffold), `OtherProfile` |
+| `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, `GiftsContent` (магазин и мои подарки), `GiftsPage` (обёртка со Scaffold, страница `page:gifts`), `OtherProfile` |
 | `NavStubs.kt` | `OverviewTab`, `GamesTab` — заглушки «в разработке» для fStories и fGames (update.md, п.3 и п.15), до их полноценной реализации |
 | `Collectible.kt` | Градиент и значок коллекционных, `prettyPhone`, `isCollectibleName`, `loadOwned` |
 | `SettingsScreen.kt` | Настройки (принимает `isAdmin`, показывает раздел «Администрирование»), диалоги, страницы fPremium / fStars / FAQ (`PageHost`) |
@@ -90,11 +91,18 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_set_premium`, `admin_grant_stars`, `send_gift`, `mark_read`, `edit_message`.
 
-Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql`.
+Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql`.
 
 Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`, вручную их нельзя вставить, изменить или удалить.
 
-Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен**, регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
+Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен** (с 2.4 регистрация только по нику и паролю: на служебную почту письмо не придёт, а v8 удаляет неподтверждённые аккаунты через 3 часа), регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
+
+## Несколько аккаунтов (2.4)
+
+- Список аккаунтов (uid, ник, access/refresh-токены, id устройства, флаг fPremium) — в SharedPreferences `s`, ключ `accs`; активный аккаунт по-прежнему в `t`/`r`/`u`/`n`/`dev` (старые установки переносятся в список в `Api.init`).
+- Лимит: 3 аккаунта, 4 если хотя бы на одном fPremium (`Api.accountLimit`). Проверяется только в приложении.
+- `Api.switchTo(uid)` меняет активный аккаунт и увеличивает `accountEpoch`; `Api.logout()` удаляет активный аккаунт и переключает на следующий (если остались), иначе показывается экран входа (`sessionEnds`).
+- Уведомления (`NotifyService`) работают только для активного аккаунта.
 
 ## Известные ловушки
 
@@ -110,7 +118,9 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - `Ui.kt` объявляет свой `CircularProgressIndicator()` без аргументов: он намеренно перекрывает material3 в файлах с `material3.*` и показывает `ContainedLoadingIndicator`.
 - `LoadingIndicator` в Material3 1.5.0 ещё экспериментальный: нужен `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
 - Значки: картинки лежат в `logo/`, шаг в `build.yml` копирует их в `res/drawable-nodpi` перед сборкой (в репозитории этой папки нет). LAUNCHER-фильтр только у activity-alias, не у `MainActivity`.
-- С 2.3 нижняя навигация — пять вкладок (`Tab`: Chats, Overview, Gifts, Games, Profile); Settings/Admin — не вкладки, а страницы (`page:settings`/`page:admin`) поверх `AnimatedContent` в `App()`, открываются из Профиля. `GiftsContent()` общий для вкладки и для `GiftsPage` (страница, оставлена ради кнопки «Магазин» в чужом/своём профиле). `OverviewTab`/`GamesTab` — временные заглушки «в разработке» до реализации fStories/fGames.
+- Док из пяти вкладок (`Tab`: Chats, Overview, Games, Profile, Settings); Подарки и Админ-панель — не вкладки, а страницы (`page:gifts`/`page:admin`) поверх `AnimatedContent` в `App()`. `OverviewTab`/`GamesTab` — временные заглушки «в разработке» до реализации fStories/fGames.
+- В `App()` не называть локальную переменную `key`: она перекрывает функцию Compose `key(...)` (сейчас маршрут хранится в `route`).
+- В странице «Аккаунт и устройства» (`AccountPage`) остался раздел «Почта» (привязка почты по коду): он не влияет на вход по нику.
 
 ## Конфиги (копия состояния на момент версии 1.9; источник правды — сами файлы)
 
@@ -164,8 +174,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.3"
+        versionCode = 10
+        versionName = "2.4"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -316,4 +326,4 @@ jobs:
 const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
 const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
 ```
-Локальные настройки клиента (SharedPreferences `s`): `t` (access token), `r` (refresh token), `u` (user id), `n` (ник), `dev` (id устройства), `theme`, `dyn`, `acc`.
+Локальные настройки клиента (SharedPreferences `s`): `t` (access token), `r` (refresh token), `u` (user id), `n` (ник), `dev` (id устройства), `theme`, `dyn`, `acc`, `accs` (список аккаунтов, JSON).
