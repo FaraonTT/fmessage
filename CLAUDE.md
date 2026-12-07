@@ -10,13 +10,14 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 
 1. Отвечать по-русски.
 2. Все файлы одного релиза — одним коммитом (`push_files`). История: v1.2 ушла двумя коммитами, это ошибка, не повторять.
-3. Только Kotlin. APK собирает GitHub Actions. Локально код не компилируется: при ошибке сборки пользователь присылает лог из Actions.
+3. Только Kotlin. APK собирает GitHub Actions. Локально код не компилируется: проверять успех сборки можно по `list_releases` (релиз `build-N` создаётся только после успешной сборки) и `list_commits` (пользователь часто чинит ошибки вручную — эти коммиты нужно учитывать, см. правило 7); при ошибке сборки пользователь присылает лог из Actions.
 4. **Каждый релиз, меняющий БД, сопровождается SQL**: файл в `supabase/` И текст SQL прямо в ответе пользователю (он выполняет его вручную в SQL Editor). Раньше забывали — не забывать.
 5. После каждого релиза обновлять `task.md` (что сделано / планы) и повышать `versionCode`/`versionName` в `app/build.gradle.kts`.
 6. В репозиторий не класть секреты (service_role, пароли, ключи подписи). Publishable-ключ Supabase публичный по задумке, его можно.
-7. GitHub-инструменты без patch: правка файла = переписывание его целиком. Перед правкой прочитать текущую версию из репозитория (`get_file_contents`), не полагаться на память.
+7. GitHub-инструменты без patch: правка файла = переписывание его целиком. Перед правкой прочитать текущую версию из репозитория (`get_file_contents`), не полагаться на память: владелец правит файлы вручную (импорты в NavStubs.kt и Games.kt, чистка Groups.kt).
 8. В JSON для `push_files` экранировать обратные слэши в regex Kotlin/SQL (`\\d`, `\\+`).
 9. Бэкенд-правила (права админа, коллекционные имена/номера, Premium, стоимость подарков) должны проверяться на сервере (триггеры, RLS, security definer функции), а не только в приложении.
+10. Импорты Kotlin: все ошибки сборки до сих пор были забытыми импортами (`dp`, `horizontalScroll`). Перед пушем сверять каждый используемый символ (`dp`, `sp`, `clickable`, `background`, `border`, `horizontalScroll`, `verticalScroll`, `rememberScrollState`, `clip`, иконки); в новых файлах брать `androidx.compose.foundation.*`, `foundation.layout.*`, `material3.*`, `runtime.*`.
 
 ## Ссылки
 
@@ -64,12 +65,13 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 | `Accounts.kt` | `AccountBar`: полоса аккаунтов над настройками (переключение и «Добавить») |
 | `Groups.kt` | Группы и каналы (SQL v10): `GroupsStrip` (мои чаты, создать, вступить по адресу), `GroupChat` (переписка, опрос раз в 3 с, удалить/покинуть) |
 | `Games.kt` | fGames (SQL v11): `GamesTab` — меню, крестики-нолики с другом (`TttList`, `TttBoard`, опрос 2 с), Memory, Угадай слово, Reaction, статистика и таблица лучших; внутренняя навигация — строковое состояние `screen` + `BackHandler` |
+| `Stories.kt` | fStories (SQL v12): `StoriesOverview` (лента, мои истории, архив), `StoryViewer` (полноэкранный просмотр, автопереход 5 с, реакции, ответ), `CreateStoryDialog` (текст или фото, аудитория), сжатие фото `readJpeg` |
 | `Api.kt` | Весь доступ к Supabase (Auth, REST, Storage), модели `Msg`, `ChatPreview`, `Profile`, кэш `nicks`/`avatars`; несколько аккаунтов (`accounts`, `accountLimit`, `switchTo`, `setPremium`, `accountEpoch`; список хранится в SharedPreferences ключ `accs`) |
 | `ChatScreens.kt` | Список чатов, переписка (`Bubble`: ответы, редактирование, удаление, фото, статусы ✓/✓✓) |
 | `ChatUi.kt` | Время, разделители по дням, `ChatAvatar` |
 | `ProfileScreen.kt` | `ProfileView` (свой/чужой), `EditProfile`, `MusicRow`, загрузка медиа |
 | `Gifts.kt` | `VoidStar` (иконка, рисуется кодом), карточки/сетка подарков, `GiftsContent` (магазин и мои подарки), `GiftsPage` (обёртка со Scaffold, страница `page:gifts`), `OtherProfile` |
-| `NavStubs.kt` | `OverviewTab` — заглушка «в разработке» для fStories (update.md, п.13), до её полноценной реализации |
+| `NavStubs.kt` | Тонкая обёртка `OverviewTab` → `StoriesOverview` (имя файла историческое) |
 | `Collectible.kt` | Градиент и значок коллекционных, `prettyPhone`, `isCollectibleName`, `loadOwned` |
 | `SettingsScreen.kt` | Настройки (принимает `isAdmin`, показывает раздел «Администрирование»), диалоги, страницы fPremium / fStars / FAQ (`PageHost`), `HeroCard` |
 | `AdminScreen.kt` | Админ-панель (пользователи, обращения, FAQ, подарки, коллекционные), `FormDialog` (общая форма «поля → запрос», используется и в Groups/Games), `bad()`; открывается как страница `page:admin`, доступна только `isAdmin` |
@@ -85,21 +87,23 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - RPC: `Api.rest("POST", "rpc/имя_функции", JSONObject()...)`.
 - Вложения PostgREST: `select=*,profiles(nick)`; если два внешних ключа на одну таблицу — с подсказкой: `sender:profiles!sender_id(nick)`.
 - Нулевые значения в JSON — `JSONObject.NULL`; на чтении проверять `isNull(...)` (`optString` вернёт строку `"null"`).
-- Файлы: bucket `profile-media` (публичный, 10 МБ, jpeg/png/webp/mp3/m4a/ogg/aac), путь `<uid>/<имя>`; в этом же bucket лежат и фото из чатов (`chat-*`).
+- Файлы: bucket `profile-media` (публичный, 10 МБ, jpeg/png/webp/mp3/m4a/ogg/aac), путь `<uid>/<имя>`; в этом же bucket лежат и фото из чатов (`chat-*`) и фото историй (`story-*`).
 
 ## База данных
 
-Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels` (канал, привязанный к профилю), `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`, `group_chats` / `group_members` / `group_messages` (группы и каналы, v10; не путать с `channels`), `ttt_games` / `game_results` (игры, v11). Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
+Таблицы: `profiles`, `profile_details` (приватные: телефон, дата рождения, адрес, часы), `user_settings`, `devices`, `messages`, `channels` (канал, привязанный к профилю), `collectible_usernames`, `collectible_numbers`, `gifts`, `user_gifts`, `faq`, `support_tickets`, `stars_log`, `group_chats` / `group_members` / `group_messages` (группы и каналы, v10; не путать с `channels`), `ttt_games` / `game_results` (игры, v11), `stories` / `story_views` / `story_reactions` (истории, v12). Вью: `profile_view` (маскирует телефон/дату рождения по настройкам, адрес и часы показывает только у Premium).
 
-Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_grant_stars`, `admin_set_premium`, `send_gift`, `mark_read`, `edit_message`, `is_chat_member`, `can_post_chat`, `create_chat`, `join_by_slug`, `ttt_start`, `ttt_move`, `game_submit`, `game_leaderboard`.
+Функции: `is_admin()` (только ник `void_fworld` + флаг), `is_premium`, `can_message`, `handle_new_user` (триггер регистрации), `profiles_guard` / `details_guard` (триггеры проверок), `admin_grant_username`, `admin_grant_number`, `admin_grant_stars`, `admin_set_premium`, `send_gift`, `mark_read`, `edit_message`, `is_chat_member`, `can_post_chat`, `create_chat`, `join_by_slug`, `ttt_start`, `ttt_move`, `game_submit`, `game_leaderboard`, `has_chat_with`, `can_see_story`, `story_create`, `story_view`, `story_react`.
 
-Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql` → `v10_groups.sql` → `v11_games.sql`.
+Миграции (выполнять по порядку): `supabase/schema.sql` → `v2_profiles_settings.sql` → `v3_gifts_admin.sql` → `v4_phone_fix.sql` → `v5_chat_features.sql` → `v6_gifts_in_chat.sql` → `v7_settings_privacy.sql` → `v8_email_auth.sql` → `v9_no_nick_cooldown.sql` → `v10_groups.sql` → `v11_games.sql` → `v12_stories.sql`.
 
 Сообщения-подарки: `messages.gift_id`, `messages.gift_price`; создаёт только `send_gift`, вручную их нельзя вставить, изменить или удалить.
 
 Группы и каналы (2.5): группа — пишут все участники, канал — только владелец (`can_post_chat`). Создание и вступление по адресу только через RPC `create_chat` / `join_by_slug` (прямой INSERT в `group_chats`/`group_members` запрещён RLS). Лимит 10 групп/каналов на владельца. Вверху вкладки «Чаты» полоса чипов (`GroupsStrip`). Не сделано: список участников, инвайт-ссылки, медиа, счётчики непрочитанных, уведомления, сообщества.
 
 Игры (2.6): крестики-нолики — прямой INSERT/UPDATE в `ttt_games` запрещён, всё через `ttt_start`/`ttt_move` (сервер проверяет очередь, клетку, победу и ничью и пишет `game_results`). Результаты Memory/Слово/Reaction пишет клиент через `game_submit` (сервер проверяет диапазоны и частоту, но не честность игры). Таблица лучших — глобальный топ-10 (`game_leaderboard`), списка друзей в проекте нет. Не сделано: приглашения из чата, уведомления о ходе, другие игры, достижения.
+
+Истории (2.7): публикация только через RPC `story_create` (сервер проверяет тип, длину, что фото лежит в папке автора, лимит 30 в сутки). Аудитория `everyone` / `chats` (есть личная переписка, `has_chat_with`) / `only_me` — в RLS. История живёт 24 часа (`expires_at`), потом видна только автору (архив), поэтому лента всегда фильтрует `expires_at=gt.<сейчас>`. Просмотры и реакции — только через `story_view`/`story_react`; ответ на историю — обычное личное сообщение. Не сделано: видео, списки аудитории по людям, уведомления о новых историях, поворот фото по EXIF.
 
 Настройки Supabase (вручную в панели): Auth → Email включён, **Confirm email выключен** (с 2.4 регистрация только по нику и паролю: на служебную почту письмо не придёт, а v8 удаляет неподтверждённые аккаунты через 3 часа), регистрация новых пользователей разрешена. Вход по нику: приложение подставляет служебную почту `ник@fmessage.app`. Администратор назначается запросом `update public.profiles set is_admin = true where nick = 'void_fworld';` (после регистрации этого ника).
 
@@ -117,17 +121,18 @@ fMessage — Android-мессенджер (Kotlin + Jetpack Compose, Material 3)
 - Имя пользователя (`username`) 4–16 символов, ник для входа (`nick`) — другое поле (3–20).
 - Вложенные `Scaffold`: внешний `Home` передаёт `consumeWindowInsets(pad)`, иначе двойные отступы.
 - Иконки Material берутся из `material-icons-extended`; при ошибке «Unresolved reference» заменить иконку.
-- Фото чатов лежат в публичном bucket: любой, у кого есть ссылка, видит картинку.
+- Фото чатов и историй лежат в публичном bucket: любой, у кого есть ссылка, видит картинку (аудитория истории защищает запись, но не сам файл в Storage).
 - AGP 9: Kotlin встроен, плагин `org.jetbrains.kotlin.android` и блок `kotlinOptions` не добавлять.
 - Coil 3: пакет `coil3.*`; без `coil-network-okhttp` картинки по URL не загружаются.
 - Compose 1.13 требует compileSdk 37.1. `targetSdk` оставлен 35: его повышение меняет поведение приложения и требует проверки на устройстве.
 - `Ui.kt` объявляет свой `CircularProgressIndicator()` без аргументов: он намеренно перекрывает material3 в файлах с `material3.*` и показывает `ContainedLoadingIndicator`.
 - `LoadingIndicator` в Material3 1.5.0 ещё экспериментальный: нужен `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`.
 - Значки: картинки лежат в `logo/`, шаг в `build.yml` копирует их в `res/drawable-nodpi` перед сборкой (в репозитории этой папки нет). LAUNCHER-фильтр только у activity-alias, не у `MainActivity`.
-- Док из пяти вкладок (`Tab`: Chats, Overview, Games, Profile, Settings); Подарки и Админ-панель — не вкладки, а страницы (`page:gifts`/`page:admin`) поверх `AnimatedContent` в `App()`. `OverviewTab` — временная заглушка «в разработке» до реализации fStories.
+- Док из пяти вкладок (`Tab`: Chats, Overview, Games, Profile, Settings); Подарки и Админ-панель — не вкладки, а страницы (`page:gifts`/`page:admin`) поверх `AnimatedContent` в `App()`. Вкладка «Обзор» — это истории (`OverviewTab` → `StoriesOverview`).
 - В `App()` не называть локальную переменную `key`: она перекрывает функцию Compose `key(...)` (сейчас маршрут хранится в `route`).
 - В странице «Аккаунт и устройства» (`AccountPage`) остался раздел «Почта» (привязка почты по коду): он не влияет на вход по нику.
 - Не писать `x?.let { ...; state = v }` для смены состояния с иначе-веткой: читаемее и надёжнее `val x = ...; if (x != null) {...} else ...`.
+- Полноэкранный просмотр историй рисуется внутри вкладки «Обзор» (не поверх дока): док-бар в нём перекрыт непрозрачным Box (`Home` рисует док поверх контента, видеопросмотр открывается под ним). Если док мешает, перенести просмотр в отдельный маршрут `story:` в `App()`.
 
 ## Конфиги (копия состояния на момент версии 1.9; источник правды — сами файлы)
 
@@ -181,8 +186,8 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.6"
+        versionCode = 13
+        versionName = "2.7"
     }
     buildFeatures { compose = true }
     compileOptions {
