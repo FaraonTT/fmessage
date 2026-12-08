@@ -3,6 +3,7 @@ package app.fmessage
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 data class Msg(
     val id: Long, val from: String, val to: String, val body: String, val at: String,
@@ -46,6 +48,8 @@ sealed interface AuthRes {
 object Api {
     const val URL = "https://rcyyqhdpugcksoxefurm.supabase.co"
     const val KEY = "sb_publishable_6OvkfU7HTxMpDJLg2hXiJA_s-atiT0f"
+    /** сколько аккаунтов может занять одно устройство (то же число в SQL v15) */
+    const val ACCOUNTS_PER_DEVICE = 4
     private const val MSG_COLS = "id,sender,receiver,body,created_at,read_at,reply_to,image_url,edited_at,gift_id,gift_price"
     val emailRe = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$")
     private val http = OkHttpClient()
@@ -55,6 +59,8 @@ object Api {
     var uid = ""
     var nick = ""
     var devId = ""
+    /** отпечаток устройства: SHA-256 от ANDROID_ID (IMEI обычному приложению недоступен с Android 10) */
+    var hw = ""
     val nicks = mutableStateMapOf<String, String>()
     val avatars = mutableStateMapOf<String, String?>()
     val handles = mutableStateMapOf<String, Handles>()
@@ -69,8 +75,8 @@ object Api {
     /** все аккаунты этого устройства (активный тоже) */
     var accounts by mutableStateOf<List<Acc>>(emptyList())
 
-    /** 3 аккаунта, а если на одном из них есть fPremium, то 4 (проверка только в приложении) */
-    val accountLimit: Int get() = if (accounts.any { it.premium }) 4 else 3
+    /** Не более 4 аккаунтов на устройство; проверяется и в приложении, и на сервере (device_claim) */
+    val accountLimit: Int get() = ACCOUNTS_PER_DEVICE
 
     fun init(c: Context) {
         if (::p.isInitialized) return
@@ -83,9 +89,19 @@ object Api {
         theme = p.getString("theme", "system")!!
         dynamic = p.getBoolean("dyn", true)
         accent = p.getString("acc", "violet")!!
+        hw = deviceHash(c)
         // старые версии хранили один аккаунт: переносим его в список
         val a = readAccs()
         if (a.length() == 0 && uid.isNotEmpty() && token.isNotEmpty()) upsert() else writeAccs(a)
+    }
+
+    /** SHA-256 от ANDROID_ID; если такого нет (эмуляторы с бракованным значением), случайный код, запомненный на устройстве */
+    private fun deviceHash(c: Context): String {
+        val raw = runCatching { Settings.Secure.getString(c.applicationContext.contentResolver, Settings.Secure.ANDROID_ID) }.getOrNull()
+            ?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" }
+            ?: p.getString("hw0", null)
+            ?: java.util.UUID.randomUUID().toString().also { p.edit().putString("hw0", it).apply() }
+        return MessageDigest.getInstance("SHA-256").digest(("fmessage:" + raw).toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     fun setLook(t: String = theme, d: Boolean = dynamic, a: String = accent) {
@@ -144,7 +160,7 @@ object Api {
         return false
     }
 
-    /** Запоминает, есть ли у активного аккаунта fPremium (нужно для лимита аккаунтов) */
+    /** Запоминает, есть ли у активного аккаунта fPremium */
     @Synchronized
     fun setPremium(on: Boolean) {
         val a = readAccs()
@@ -230,6 +246,25 @@ object Api {
         }
     }
 
+    /**
+     * Занимает место на этом устройстве для аккаунта текущего токена (RPC device_claim, SQL v15).
+     * null = место есть, иначе текст «Устройство заняло 4/4 аккаунтов». Если SQL v15 ещё не выполнен
+     * или сервер недоступен, работает только локальный лимит.
+     */
+    private fun claimDevice(): String? = try {
+        val r = call("POST", "/rest/v1/rpc/device_claim", JSONObject().put("p_hw", hw))
+        if (r.first !in 200..299) null
+        else JSONObject(r.second).let {
+            if (it.optBoolean("ok", true)) null
+            else it.optString("error").ifEmpty { "Устройство заняло $ACCOUNTS_PER_DEVICE/$ACCOUNTS_PER_DEVICE аккаунтов" }
+        }
+    } catch (e: Exception) { null }
+
+    /** Освобождает место активного аккаунта на этом устройстве */
+    private fun releaseDevice() {
+        runCatching { call("POST", "/rest/v1/rpc/device_release", JSONObject().put("p_hw", hw)) }
+    }
+
     /** Принимает ответ с сеансом: сохраняет токены и подтягивает ник из профиля. При неудаче возвращает прежний аккаунт */
     private fun grant(r: Pair<Int, String>): AuthRes {
         if (r.first !in 200..299) return AuthRes.Fail(authError(r))
@@ -242,6 +277,13 @@ object Api {
         if (a == null || a.length() == 0) {
             token = pt; refresh = pr; uid = pu; nick = pn
             return AuthRes.Fail("Профиль не найден. Выполнен ли SQL v8?")
+        }
+        // не более 4 аккаунтов на устройство: проверка на сервере, чтобы очистка данных или переустановка не сбрасывали счётчик
+        val full = claimDevice()
+        if (full != null) {
+            runCatching { call("POST", "/auth/v1/logout?scope=local") }
+            token = pt; refresh = pr; uid = pu; nick = pn
+            return AuthRes.Fail(full)
         }
         nick = a.getJSONObject(0).getString("nick")
         if (uid != pu) {
@@ -353,11 +395,12 @@ object Api {
         } catch (e: Exception) { "Нет сети" }
     }
 
-    /** Выход по кнопке: убирает устройство из списка и отзывает сеанс; локально выходит в любом случае */
+    /** Выход по кнопке: убирает устройство из списка, освобождает место и отзывает сеанс; локально выходит в любом случае */
     suspend fun signOut() {
         withContext(Dispatchers.IO) {
             runCatching {
                 if (devId.isNotEmpty()) call("DELETE", "/rest/v1/devices?id=eq.$devId")
+                releaseDevice()
                 call("POST", "/auth/v1/logout?scope=local")
             }
         }
@@ -414,13 +457,17 @@ object Api {
         runCatching {
             if (revoked()) {
                 logout()
-            } else if (devId.isNotEmpty()) {
-                rest("PATCH", "devices?id=eq.$devId", JSONObject().put("last_seen", java.time.Instant.now().toString()), "return=minimal")
             } else {
-                val r = rest("POST", "devices", JSONObject().put("name", Build.MODEL).put("platform", "Android ${Build.VERSION.RELEASE}"), "return=representation")
-                val id = JSONArray(r.second).getJSONObject(0).getString("id")
-                devId = id; p.edit().putString("dev", id).apply()
-                upsert()
+                // аккаунты, вошедшие до обновления, занимают место на устройстве при первом запуске
+                withContext(Dispatchers.IO) { claimDevice() }
+                if (devId.isNotEmpty()) {
+                    rest("PATCH", "devices?id=eq.$devId", JSONObject().put("last_seen", java.time.Instant.now().toString()), "return=minimal")
+                } else {
+                    val r = rest("POST", "devices", JSONObject().put("name", Build.MODEL).put("platform", "Android ${Build.VERSION.RELEASE}"), "return=representation")
+                    val id = JSONArray(r.second).getJSONObject(0).getString("id")
+                    devId = id; p.edit().putString("dev", id).apply()
+                    upsert()
+                }
             }
         }
     }
