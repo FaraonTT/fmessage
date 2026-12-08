@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.*
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +168,7 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
     val handles = Api.handles[c.peer]
     val preview = when {
         m.gift != null -> "🎁 Подарок"
+        isStickerImage(m) -> "🖼 Стикер"
         m.image != null && m.body.isEmpty() -> "📷 Фото"
         else -> m.body
     }
@@ -331,6 +334,7 @@ fun StatusMark(m: Msg, muted: Color) {
 /**
  * Пузырь сообщения. Подряд идущие от одного автора собраны в группу (малый отступ, мелкие углы внутри),
  * между группами большой отступ. Время и статус — в правом нижнем углу, на строке текста, если она есть.
+ * Стикеры (картинка из набора или 1–3 эмодзи) рисуются без пузыря.
  */
 @Composable
 fun Bubble(
@@ -352,6 +356,8 @@ fun Bubble(
     val quoted = m.replyTo?.let { byId[it] }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
     var reveal by remember(img) { mutableStateOf(false) }
+    val isSticker = isStickerImage(m)
+    val plain = isSticker || (img == null && isEmojiOnly(m.body))
     // невидимый хвост резервирует место под время, поэтому оно не наезжает на текст
     val tailSpace = Char(160).toString().repeat(8 + (if (me) 4 else 0) + (if (m.edited) 11 else 0))
     Box(
@@ -359,7 +365,22 @@ fun Bubble(
         contentAlignment = if (me) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Box {
-            Surface(
+            if (plain) {
+                Column(
+                    Modifier.combinedClickable(onClick = {}, onLongClick = { if (m.id > 0) menu = true }).padding(horizontal = 4.dp),
+                    horizontalAlignment = if (me) Alignment.End else Alignment.Start
+                ) {
+                    if (isSticker && img != null) AsyncImage(img, null, Modifier.size(160.dp), contentScale = ContentScale.Fit)
+                    else Text(m.body, fontSize = 64.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(timeOf(m.at), style = MaterialTheme.typography.labelSmall, color = muted)
+                        if (me) {
+                            Spacer(Modifier.width(3.dp))
+                            StatusMark(m, muted)
+                        }
+                    }
+                }
+            } else Surface(
                 shape = shape,
                 modifier = Modifier.widthIn(max = 320.dp).combinedClickable(onClick = {}, onLongClick = { if (m.id > 0) menu = true }),
                 color = if (me) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -374,7 +395,8 @@ fun Bubble(
                                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (quoted.gift != null) "Подарок" else if (quoted.image != null && quoted.body.isEmpty()) "Фото" else quoted.body,
+                                if (quoted.gift != null) "Подарок" else if (isStickerImage(quoted)) "Стикер"
+                                else if (quoted.image != null && quoted.body.isEmpty()) "Фото" else quoted.body,
                                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -436,6 +458,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     var viewer by remember { mutableStateOf<String?>(null) }
     var more by remember { mutableStateOf(false) }
     var blocked by remember { mutableStateOf(false) }
+    var stickers by remember { mutableStateOf(false) }
     var marked by remember { mutableStateOf(0L) }
     val st = rememberLazyListState()
     val sc = rememberCoroutineScope()
@@ -496,6 +519,27 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
             if (!Api.send(peer, t, r?.id)) toast(ctx, "Не отправлено")
             load()
             pending = pending.filter { it.id != temp.id }
+        }
+    }
+    /** Эмодзи-стикер: обычное текстовое сообщение, которое чат рисует крупно */
+    fun sendEmoji(e: String) {
+        val r = reply
+        reply = null
+        val temp = Msg(-System.nanoTime(), Api.uid, peer, e, OffsetDateTime.now().toString(), replyTo = r?.id)
+        pending = pending + temp
+        sc.launch {
+            if (!Api.send(peer, e, r?.id)) toast(ctx, "Не отправлено")
+            load()
+            pending = pending.filter { it.id != temp.id }
+        }
+    }
+    /** Стикер-картинка из набора: сообщение с пустым текстом и image_url */
+    fun sendSticker(url: String) {
+        val r = reply
+        reply = null
+        sc.launch {
+            if (!Api.send(peer, "", r?.id, url)) toast(ctx, "Не отправлено")
+            load()
         }
     }
     Scaffold(
@@ -601,7 +645,9 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            (banner?.let { if (it.image != null && it.body.isEmpty()) "Фото" else it.body }) ?: "",
+                            (banner?.let {
+                                if (isStickerImage(it)) "Стикер" else if (it.image != null && it.body.isEmpty()) "Фото" else it.body
+                            }) ?: "",
                             style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -619,6 +665,9 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                 Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
                     IconButton(onClick = { picker.launch("image/*") }, enabled = !uploading, modifier = Modifier.size(54.dp)) {
                         Icon(Icons.Outlined.Image, "Прикрепить фото")
+                    }
+                    IconButton(onClick = { stickers = true }, modifier = Modifier.size(54.dp)) {
+                        Icon(Icons.Outlined.EmojiEmotions, "Стикеры")
                     }
                     TextField(
                         text, { text = it }, Modifier.weight(1f),
@@ -649,4 +698,9 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
             )
         }
     }
+    if (stickers) StickerSheet(
+        onDismiss = { stickers = false },
+        onEmoji = { stickers = false; sendEmoji(it) },
+        onSticker = { stickers = false; sendSticker(it) }
+    )
 }
