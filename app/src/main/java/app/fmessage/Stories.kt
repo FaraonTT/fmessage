@@ -323,8 +323,10 @@ private fun StoryViewer(list: List<Story>, start: Int, onClose: () -> Unit) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Закрыть", tint = Color.White) }
             }
         }
+        // нижняя панель поднята на высоту дока, иначе плавающий док перекрывает реакции и поле ответа
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().padding(12.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = LocalDockSpace.current)
+                .navigationBarsPadding().imePadding().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (mine) {
