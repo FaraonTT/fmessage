@@ -223,6 +223,8 @@ fun App() {
                         }
                         k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
                         k == "page:gifts" -> GiftsPage { page = null }
+                        k == "page:premium" -> FinanceHost("fPremium", { page = null }) { PremiumScreen { page = it } }
+                        k == "page:stars" -> FinanceHost("fStars", { page = null }) { StarsScreen { page = it } }
                         k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
                         k == "page:admin" -> Scaffold(topBar = {
                             TopAppBar(

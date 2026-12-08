@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +33,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+
+/** Общее состояние подарков: проданные, переданные и удалённые исчезают из всех сеток сразу */
+object GiftState {
+    val gone = mutableStateListOf<Long>()
+    var version by mutableIntStateOf(0)
+}
 
 /** Иконка подарка Void Star: четырёхлучевая фиолетовая звезда с сияющим центром */
 @Composable
@@ -117,13 +124,17 @@ fun GiftTile(id: String, title: String, sub: String, onClick: (() -> Unit)? = nu
     GiftCard(id, title, sub, onClick, Modifier.width(108.dp))
 }
 
-data class UserGift(val id: Long, val giftId: String, val title: String, val from: String, val message: String?, val date: String)
+/** price и ownerId нужны для продажи и передачи: цена подарка при покупке и владелец (получатель) */
+data class UserGift(
+    val id: Long, val giftId: String, val title: String, val from: String, val message: String?, val date: String,
+    val price: Int = 0, val ownerId: String = ""
+)
 
 /** Полученные подарки пользователя (каждый отдельно, новые сверху) */
 suspend fun loadGifts(userId: String): List<UserGift> = runCatching {
     val t = Api.rows("gifts?select=id,title")
     val titles = (0 until t.length()).associate { t.getJSONObject(it).getString("id") to t.getJSONObject(it).getString("title") }
-    val a = Api.rows("user_gifts?receiver_id=eq.$userId&select=id,gift_id,message,created_at,sender:profiles!sender_id(nick)&order=id.desc&limit=200")
+    val a = Api.rows("user_gifts?receiver_id=eq.$userId&select=id,gift_id,message,created_at,price,sender:profiles!sender_id(nick)&order=id.desc&limit=200")
     List(a.length()) {
         val o = a.getJSONObject(it)
         val gid = o.getString("gift_id")
@@ -131,15 +142,17 @@ suspend fun loadGifts(userId: String): List<UserGift> = runCatching {
             o.getLong("id"), gid, titles[gid] ?: gid,
             o.optJSONObject("sender")?.optString("nick") ?: "?",
             if (o.isNull("message")) null else o.getString("message"),
-            o.getString("created_at").take(10)
+            o.getString("created_at").take(10),
+            o.optInt("price"), userId
         )
     }
 }.getOrDefault(emptyList())
 
 @Composable
 fun GiftsGrid(gifts: List<UserGift>, onOpen: (UserGift) -> Unit) {
+    val shown = gifts.filter { it.id !in GiftState.gone }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        gifts.chunked(3).forEach { row ->
+        shown.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { g -> GiftCard(g.giftId, g.title, null, { onOpen(g) }, Modifier.weight(1f)) }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -148,9 +161,21 @@ fun GiftsGrid(gifts: List<UserGift>, onOpen: (UserGift) -> Unit) {
     }
 }
 
+/** Окно подарка. Владелец может передать его, продать за 85% цены или удалить */
 @Composable
 fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val sc = rememberCoroutineScope()
     val (c1, c2) = giftColors(g.giftId)
+    val mine = g.ownerId == Api.uid
+    val sell = (g.price.toLong() * 85 / 100).toInt()
+    var mode by remember { mutableStateOf<String?>(null) }
+    fun done(msg: String) {
+        GiftState.gone.add(g.id)
+        GiftState.version++
+        toast(ctx, msg)
+        onDismiss()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
@@ -170,8 +195,89 @@ fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
                     ) { Text(g.message, Modifier.padding(12.dp)) }
                 }
+                if (mine) {
+                    Spacer(Modifier.height(14.dp))
+                    if (g.price > 0) Text(
+                        "Цена: ${g.price} ★ · при продаже $sell ★ (85%)",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { mode = "transfer" }, modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Передать") }
+                        FilledTonalButton(
+                            onClick = { mode = "sell" }, enabled = sell > 0, modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("Продать") }
+                    }
+                    TextButton(onClick = { mode = "delete" }) {
+                        Text("Удалить подарок", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         }
+    )
+    when (mode) {
+        "sell" -> Confirm(
+            "Продать «${g.title}»?",
+            "Вы получите $sell ★ — это 85% от цены (${g.price} ★). Подарок исчезнет из вашей коллекции.",
+            "Продать", { mode = null }
+        ) {
+            sc.launch {
+                val e = Api.problem(Api.rest("POST", "rpc/gift_sell", JSONObject().put("p_id", g.id)))
+                if (e == null) done("Продано за $sell ★") else toast(ctx, e)
+            }
+        }
+        "delete" -> Confirm(
+            "Удалить «${g.title}»?",
+            "Подарок исчезнет без возврата fStars. Если хотите получить звёзды, нажмите «Продать».",
+            "Удалить", { mode = null }
+        ) {
+            sc.launch {
+                val e = Api.problem(Api.rest("POST", "rpc/gift_delete", JSONObject().put("p_id", g.id)))
+                if (e == null) done("Подарок удалён") else toast(ctx, e)
+            }
+        }
+        "transfer" -> TransferGiftDialog(g, { mode = null }) { done("Подарок передан") }
+    }
+}
+
+/** Передача подарка другому пользователю: 5 в сутки, у fPremium без ограничений (проверяет сервер) */
+@Composable
+private fun TransferGiftDialog(g: UserGift, onDismiss: () -> Unit, onDone: () -> Unit) {
+    val sc = rememberCoroutineScope()
+    var nick by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Передать «${g.title}»") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(nick, { nick = it.lowercase().trim() }, label = { Text("Ник получателя") }, singleLine = true)
+                Text(
+                    if (localPremium()) "С fPremium передач без ограничений"
+                    else "Лимит: 5 передач в сутки, у fPremium без ограничений",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && nick.length >= 3, onClick = {
+                busy = true; err = ""
+                sc.launch {
+                    val id = runCatching { Api.findUser(nick) }.getOrNull()
+                    if (id == null) { err = "Пользователь не найден"; busy = false; return@launch }
+                    val e = Api.problem(Api.rest("POST", "rpc/gift_transfer", JSONObject().put("p_id", g.id).put("p_to", id)))
+                    busy = false
+                    if (e == null) onDone() else err = e
+                }
+            }) { Text("Передать") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
 
@@ -185,11 +291,14 @@ fun SendGiftDialog(
     var nick by remember { mutableStateOf(toNick ?: "") }
     var msg by remember { mutableStateOf("") }
     var bal by remember { mutableStateOf<Int?>(null) }
+    var prem by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val (c1, c2) = giftColors(giftId)
+    // у fPremium скидка 10% (округление вверх, как на сервере)
+    val cost = if (prem) (price * 9 + 9) / 10 else price
     LaunchedEffect(Unit) {
-        runCatching { bal = Api.rows("profiles?id=eq.${Api.uid}&select=stars").getJSONObject(0).getInt("stars") }
+        Api.profile()?.let { bal = it.stars; prem = it.premium }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -204,7 +313,8 @@ fun SendGiftDialog(
                 if (toId == null) OutlinedTextField(nick, { nick = it.lowercase().trim() }, label = { Text("Ник получателя") }, singleLine = true)
                 else Text("Получатель: @$toNick")
                 OutlinedTextField(msg, { msg = it.take(200) }, label = { Text("Сообщение (необязательно)") }, minLines = 2)
-                Text("Цена: $price ★ · ваш баланс: ${bal ?: "…"} ★")
+                if (prem && cost < price) Text("Цена: $price ★, со скидкой fPremium $cost ★ · ваш баланс: ${bal ?: "…"} ★")
+                else Text("Цена: $price ★ · ваш баланс: ${bal ?: "…"} ★")
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
             }
         },
@@ -220,7 +330,7 @@ fun SendGiftDialog(
                     busy = false
                     if (e == null) { toast(ctx, "Подарок отправлен"); onSent() } else err = e
                 }
-            }) { Text("Отправить за $price ★") }
+            }) { Text("Отправить за $cost ★") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
@@ -262,7 +372,7 @@ fun GiftsContent() {
     var pick by remember { mutableStateOf<JSONObject?>(null) }
     var detail by remember { mutableStateOf<UserGift?>(null) }
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tick) {
+    LaunchedEffect(tick, GiftState.version) {
         runCatching { bal = Api.rows("profiles?id=eq.${Api.uid}&select=stars").getJSONObject(0).getInt("stars") }
         runCatching {
             val a = Api.rows("gifts?active=eq.true&select=*&order=sort")
@@ -280,15 +390,22 @@ fun GiftsContent() {
                 shop.forEach { g -> GiftTile(g.getString("id"), g.getString("title"), "${g.getInt("price")} ★") { pick = g } }
             }
             Text(
-                "Нажмите на подарок, чтобы отправить его. Подарить можно и из профиля другого пользователя.",
+                "Нажмите на подарок, чтобы отправить его. Подарить можно и из профиля другого пользователя. У fPremium скидка 10%.",
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Section("Мои подарки") {
             Column(Modifier.padding(16.dp)) {
-                if (mine.isEmpty()) Text("Пока нет подарков", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else GiftsGrid(mine) { detail = it }
+                if (mine.all { it.id in GiftState.gone }) Text("Пока нет подарков", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else {
+                    GiftsGrid(mine) { detail = it }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Откройте подарок, чтобы продать его за 85% цены, передать другому или удалить.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -312,7 +429,7 @@ fun GiftsPage(onBack: () -> Unit) {
     }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { GiftsContent() } }
 }
 
-/** Профиль другого пользователя: Написать и Подарить */
+/** Профиль другого пользователя: Написать, Подарить и Отправить fStars */
 @Composable
 fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
     var p by remember { mutableStateOf<Profile?>(null) }
@@ -321,6 +438,7 @@ fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
     var cn by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var giftDlg by remember { mutableStateOf(false) }
+    var starsDlg by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(id, tick) {
         val r = runCatching { Profile(Api.rows("profile_view?id=eq.$id&select=*").getJSONObject(0)) }.getOrNull()
@@ -344,9 +462,11 @@ fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
             } else ProfileView(pr, ch, gifts, false, cn, {}) {
                 ActionBtn(Icons.Outlined.Email, "Написать", onChat)
                 ActionBtn(Icons.Outlined.CardGiftcard, "Подарить") { giftDlg = true }
+                ActionBtn(Icons.Outlined.Star, "Отправить ★") { starsDlg = true }
             }
         }
     }
     val pr = p
     if (giftDlg && pr != null) GiftPicker(id, pr.str("nick") ?: "", { giftDlg = false }, { tick++ })
+    if (starsDlg && pr != null) SendStarsDialog(id, pr.str("nick") ?: "", { starsDlg = false }, { starsDlg = false })
 }
