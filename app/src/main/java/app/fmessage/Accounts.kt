@@ -37,9 +37,9 @@ fun AccountBar(onAdd: () -> Unit) {
             )
         }
         Text(
-            "Аккаунтов: ${list.size} из $limit" + if (limit == 3) " (с fPremium — 4)" else "",
+            if (list.size >= limit) "Устройство заняло ${list.size}/$limit аккаунтов" else "Аккаунтов на устройстве: ${list.size}/$limit",
             Modifier.padding(start = 20.dp, top = 4.dp), style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (list.size >= limit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
