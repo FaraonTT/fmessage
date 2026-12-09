@@ -53,7 +53,7 @@ val accents = linkedMapOf(
     "rose" to Accent(0xFFB0295F, 0xFFFFB0CC, 0xFFFFD9E3, 0xFF8E1047)
 )
 
-/** Пять вкладок дока: Чаты, Обзор, Игры, Профиль, Настройки. Подарки и Админ-панель — страницы (из Профиля и Настроек). */
+/** Пять вкладок дока: Чаты, Обзор, Игры, Профиль, Настройки. Подарки, Админ-панель и Плеер — страницы. */
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
     Overview("Обзор", Icons.Filled.Explore, Icons.Outlined.Explore),
@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Api.init(this)
         Prefs.init(this)
+        Music.connect(this)
         openFrom(intent)
         enableEdgeToEdge()
         setContent { FTheme { App() } }
@@ -248,6 +249,7 @@ fun App() {
                             }
                             k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
                             k == "page:gifts" -> GiftsPage { page = null }
+                            k == "page:player" -> PlayerScreen { page = null }
                             k == "page:premium" -> FinanceHost("fPremium", { page = null }) { PremiumScreen { page = it } }
                             k == "page:stars" -> FinanceHost("fStars", { page = null }) { StarsScreen { page = it } }
                             k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
@@ -291,8 +293,10 @@ fun Home(
     val design = Prefs.design
     val win = WinChrome.isWin(design)
     val retro = design == "retro"
-    // у Win-дизайнов панель вкладок приклеена к низу и не перекрывает содержимое, зазор под неё не нужен
-    val dock = if (win) 0.dp else 96.dp
+    // мини-плеер над доком занимает место внизу экрана, содержимое вкладок оставляет для него отступ
+    val miniH = if (Music.active) 68.dp else 0.dp
+    // у Win-дизайнов панель вкладок приклеена к низу и не перекрывает содержимое (мини-плеер там в колонке), зазор не нужен
+    val dock = if (win) 0.dp else 96.dp + miniH
     val body: @Composable (Modifier) -> Unit = { mod ->
         CompositionLocalProvider(LocalDockSpace provides dock) {
             AnimatedContent(
@@ -314,6 +318,11 @@ fun Home(
                     Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
                     Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
                         AccountBar(onAdd = { onPage("addaccount") })
+                        AssistChip(
+                            onClick = { onPage("player") }, label = { Text("Музыкальный плеер") },
+                            leadingIcon = { Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)) },
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
                         Box(Modifier.weight(1f)) { SettingsScreen(isAdmin, onPage, onLogout) }
                     }
                 }
@@ -324,11 +333,19 @@ fun Home(
         if (win) {
             Column(Modifier.fillMaxSize()) {
                 body(Modifier.weight(1f).fillMaxWidth().padding(top = pad.calculateTopPadding()).consumeWindowInsets(pad))
+                if (Music.active) MiniPlayer(onOpen = { onPage("player") }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 WinTaskbar(design, tab, onTab)
             }
         } else {
             Box(Modifier.fillMaxSize()) {
                 body(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad))
+                if (Music.active) MiniPlayer(
+                    onOpen = { onPage("player") },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(
+                        start = 12.dp, end = 12.dp,
+                        bottom = pad.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset + 76.dp
+                    )
+                )
                 HorizontalFloatingToolbar(
                     expanded = true,
                     modifier = Modifier.align(Alignment.BottomCenter)
