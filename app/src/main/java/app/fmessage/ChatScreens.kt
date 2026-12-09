@@ -172,6 +172,7 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
     val handles = Api.handles[c.peer]
     val ps = Presence.map[c.peer]
     val preview = when {
+        m.gift == STARS_CARD -> "★ ${m.giftPrice} fStars"
         m.gift != null -> "🎁 Подарок"
         isStickerImage(m) -> "🖼 Стикер"
         m.image != null && m.body.isEmpty() -> "📷 Фото"
@@ -291,10 +292,14 @@ fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     )
 }
 
-/** Подарок в переписке: карточка по центру с картинкой и стоимостью; нажатие проигрывает звук подарка */
+/** Подарок в переписке: карточка по центру с картинкой и стоимостью; нажатие проигрывает звук подарка. Перевод fStars рисуется отдельной карточкой */
 @Composable
 fun GiftNotice(m: Msg, peerName: String) {
     val id = m.gift ?: return
+    if (id == STARS_CARD) {
+        StarsNotice(m, peerName)
+        return
+    }
     val ctx = LocalContext.current
     val mine = m.from == Api.uid
     val (c1, c2) = giftColors(id)
@@ -412,7 +417,7 @@ fun Bubble(
                                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (quoted.gift != null) "Подарок" else if (isStickerImage(quoted)) "Стикер"
+                                if (quoted.gift == STARS_CARD) "Перевод fStars" else if (quoted.gift != null) "Подарок" else if (isStickerImage(quoted)) "Стикер"
                                 else if (quoted.image != null && quoted.body.isEmpty()) "Фото" else quoted.body,
                                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis
                             )
