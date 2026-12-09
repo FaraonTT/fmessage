@@ -12,13 +12,19 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "3.1"
+        versionCode = 19
+        versionName = "3.2"
     }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    // картинки и звуки подарков (gifts/logo, gifts/sounds) попадают в assets без копирования файлов
+    sourceSets {
+        getByName("main") {
+            assets.srcDir("../gifts")
+        }
     }
 }
 

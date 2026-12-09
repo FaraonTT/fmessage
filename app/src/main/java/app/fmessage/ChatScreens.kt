@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,9 +104,12 @@ fun ChatsScreen(onOpen: (String) -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var dlg by remember { mutableStateOf(false) }
     val dock = LocalDockSpace.current
+    // отметка «в сети» работает, пока приложение на экране (один раз на процесс)
+    LaunchedEffect(Unit) { Presence.start() }
     LaunchedEffect(Unit) {
         while (true) {
             runCatching { list = Api.chats(); loaded = true; error = null }.onFailure { error = it.message ?: "Ошибка" }
+            runCatching { Presence.refresh(list.take(50).map { it.peer }) }
             delay(3000)
         }
     }
@@ -166,6 +170,7 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
     val m = c.last
     val mine = m.from == Api.uid
     val handles = Api.handles[c.peer]
+    val ps = Presence.map[c.peer]
     val preview = when {
         m.gift != null -> "🎁 Подарок"
         isStickerImage(m) -> "🖼 Стикер"
@@ -175,9 +180,20 @@ fun ChatRow(c: ChatPreview, index: Int, count: Int, onOpen: (String) -> Unit) {
     SegmentedListItem(
         onClick = { onOpen(c.peer) },
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
-        leadingContent = { ChatAvatar(c.peer, name, 52.dp) },
+        leadingContent = {
+            Box {
+                ChatAvatar(c.peer, name, 52.dp)
+                // зелёная точка: собеседник сейчас в сети
+                if (ps?.online == true) Box(
+                    Modifier.align(Alignment.BottomEnd).size(15.dp)
+                        .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.5.dp)
+                        .background(Color(0xFF34C759), CircleShape)
+                )
+            }
+        },
         supportingContent = {
-            Text((if (mine) "Вы: " else "") + preview, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (ps?.typing == true) Text("печатает…", maxLines = 1, color = MaterialTheme.colorScheme.primary)
+            else Text((if (mine) "Вы: " else "") + preview, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         trailingContent = {
             Column(horizontalAlignment = Alignment.End) {
@@ -275,16 +291,17 @@ fun NewChatDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit) {
     )
 }
 
-/** Подарок в переписке: карточка по центру с иконкой и стоимостью */
+/** Подарок в переписке: карточка по центру с картинкой и стоимостью; нажатие проигрывает звук подарка */
 @Composable
 fun GiftNotice(m: Msg, peerName: String) {
     val id = m.gift ?: return
+    val ctx = LocalContext.current
     val mine = m.from == Api.uid
     val (c1, c2) = giftColors(id)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), Alignment.Center) {
         Card(
-            shape = RoundedCornerShape(32.dp), modifier = Modifier.width(264.dp),
+            shape = RoundedCornerShape(32.dp), modifier = Modifier.width(264.dp).clickable { GiftSound.play(ctx, id) },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -294,7 +311,7 @@ fun GiftNotice(m: Msg, peerName: String) {
                 Box(
                     Modifier.size(140.dp).clip(RoundedCornerShape(40.dp)).background(Brush.radialGradient(listOf(c1, c2))),
                     Alignment.Center
-                ) { GiftIcon(id, 104.dp) }
+                ) { GiftFace(id, 104.dp) }
                 Spacer(Modifier.height(10.dp))
                 Text(Api.giftTitles[id] ?: "Подарок", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
@@ -464,6 +481,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     val sc = rememberCoroutineScope()
     val name = Api.nicks[peer] ?: ""
     val handles = Api.handles[peer]
+    val ps = Presence.map[peer]
     val all = remember(msgs, pending) { msgs + pending }
     val rows = remember(all) { buildRows(all) }
     val byId = remember(all) { all.associateBy { it.id } }
@@ -476,6 +494,7 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
     LaunchedEffect(Unit) {
         while (true) {
             load()
+            runCatching { Presence.refresh(listOf(peer)) }
             // прочитанным отмечаем только то, что пользователь действительно видит
             val newest = msgs.lastOrNull { it.to == Api.uid && it.readAt == null }?.id
             if (AppState.visible && newest != null && newest != marked) {
@@ -484,6 +503,18 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
                 Notifier.cancel(ctx, peer)
             }
             delay(2000)
+        }
+    }
+    // «печатает…»: пока в поле есть текст, раз в 3 секунды сообщаем собеседнику; при отправке или выходе — снимаем
+    val typing = text.isNotBlank() && editing == null
+    LaunchedEffect(peer, typing) {
+        if (typing) try {
+            while (true) {
+                Presence.ping(peer)
+                delay(3000)
+            }
+        } finally {
+            withContext(NonCancellable) { Presence.ping(null) }
         }
     }
     LaunchedEffect(peer) { Notifier.cancel(ctx, peer) }
@@ -548,14 +579,34 @@ fun ChatScreen(peer: String, onBack: () -> Unit, onProfile: () -> Unit) {
             TopAppBar(
                 title = {
                     Row(Modifier.clickable { onProfile() }, verticalAlignment = Alignment.CenterVertically) {
-                        ChatAvatar(peer, name.ifEmpty { "?" }, 40.dp)
+                        Box {
+                            ChatAvatar(peer, name.ifEmpty { "?" }, 40.dp)
+                            if (ps?.online == true && !blocked) Box(
+                                Modifier.align(Alignment.BottomEnd).size(13.dp)
+                                    .background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
+                                    .background(Color(0xFF34C759), CircleShape)
+                            )
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             if (blocked) Text(
                                 "в чёрном списке", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
-                            ) else if (handles != null && handles.names.isNotEmpty()) HandleLine(handles, MaterialTheme.typography.labelSmall)
+                            ) else if (ps != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (ps.typing) Text(
+                                    "печатает…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary
+                                ) else {
+                                    Text(
+                                        Presence.label(ps), style = MaterialTheme.typography.labelSmall,
+                                        color = if (ps.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (handles != null && handles.names.isNotEmpty()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        HandleLine(handles, MaterialTheme.typography.labelSmall, compact = true)
+                                    }
+                                }
+                            } else if (handles != null && handles.names.isNotEmpty()) HandleLine(handles, MaterialTheme.typography.labelSmall)
                             else Text("профиль", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }

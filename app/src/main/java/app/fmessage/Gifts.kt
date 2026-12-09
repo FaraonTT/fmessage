@@ -4,6 +4,7 @@ package app.fmessage
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,11 +27,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -79,19 +82,36 @@ fun VoidStar(modifier: Modifier = Modifier) {
     }
 }
 
+/** Картинка подарка из gifts/logo (если есть), иначе нарисованная иконка или общий значок */
 @Composable
 fun GiftIcon(id: String, size: Dp) {
-    if (id == "void_star") VoidStar(Modifier.size(size))
+    val art = GiftSound.artUri(id)
+    if (art != null) AsyncImage(art, null, Modifier.size(size).clip(RoundedCornerShape(size * 0.18f)), contentScale = ContentScale.Crop)
+    else if (id == "void_star") VoidStar(Modifier.size(size))
     else Icon(Icons.Outlined.CardGiftcard, null, Modifier.size(size * 0.7f), tint = Color.White)
 }
 
+/** Подарок внутри уже обрезанного блока: картинка заполняет блок целиком, без картинки — иконка по центру */
+@Composable
+fun GiftFace(id: String, iconSize: Dp) {
+    val art = GiftSound.artUri(id)
+    if (art != null) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    else GiftIcon(id, iconSize)
+}
+
 /** Цвет фона карточки подарка (как в Telegram: каждый подарок со своим фоном) */
-fun giftColors(id: String): Pair<Color, Color> =
-    if (id == "void_star") Color(0xFF4A2CB0) to Color(0xFF0B0221)
-    else {
+fun giftColors(id: String): Pair<Color, Color> = when (id) {
+    "void_star" -> Color(0xFF4A2CB0) to Color(0xFF0B0221)
+    "fpv_drone" -> Color(0xFF546E7A) to Color(0xFF10181C)
+    "tnt" -> Color(0xFFD32F2F) to Color(0xFF3B0A06)
+    "glass" -> Color(0xFF4FC3F7) to Color(0xFF0B3C5D)
+    "portal" -> Color(0xFF2979FF) to Color(0xFF08183D)
+    "totem" -> Color(0xFFFFC107) to Color(0xFF4A3300)
+    else -> {
         val h = ((id.hashCode() and 0x7fffffff) % 360).toFloat()
         Color.hsv(h, 0.55f, 0.85f) to Color.hsv(h, 0.75f, 0.42f)
     }
+}
 
 @Composable
 fun GiftCard(id: String, title: String, corner: String?, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
@@ -105,7 +125,7 @@ fun GiftCard(id: String, title: String, corner: String?, onClick: (() -> Unit)?,
                 .background(Brush.radialGradient(listOf(c1, c2))),
             Alignment.Center
         ) {
-            GiftIcon(id, 60.dp)
+            GiftFace(id, 60.dp)
             if (corner != null) Text(
                 corner,
                 Modifier.align(Alignment.TopEnd).padding(6.dp)
@@ -161,7 +181,7 @@ fun GiftsGrid(gifts: List<UserGift>, onOpen: (UserGift) -> Unit) {
     }
 }
 
-/** Окно подарка. Владелец может передать его, продать за 85% цены или удалить */
+/** Окно подарка (при открытии играет звук, нажатие на картинку — ещё раз). Владелец может передать, продать за 85% цены или удалить */
 @Composable
 fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -170,6 +190,7 @@ fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
     val mine = g.ownerId == Api.uid
     val sell = (g.price.toLong() * 85 / 100).toInt()
     var mode by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(g.id) { GiftSound.play(ctx, g.giftId) }
     fun done(msg: String) {
         GiftState.gone.add(g.id)
         GiftState.version++
@@ -182,9 +203,10 @@ fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
-                    Modifier.size(190.dp).clip(RoundedCornerShape(30.dp)).background(Brush.radialGradient(listOf(c1, c2))),
+                    Modifier.size(190.dp).clip(RoundedCornerShape(30.dp)).background(Brush.radialGradient(listOf(c1, c2)))
+                        .clickable { GiftSound.play(ctx, g.giftId) },
                     Alignment.Center
-                ) { GiftIcon(g.giftId, 130.dp) }
+                ) { GiftFace(g.giftId, 130.dp) }
                 Spacer(Modifier.height(14.dp))
                 Text(g.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("От @${g.from} · ${g.date}", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -304,7 +326,7 @@ fun SendGiftDialog(
         onDismissRequest = onDismiss,
         icon = {
             Box(Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)).background(Brush.radialGradient(listOf(c1, c2))), Alignment.Center) {
-                GiftIcon(giftId, 60.dp)
+                GiftFace(giftId, 60.dp)
             }
         },
         title = { Text("Подарить «$title»") },
@@ -328,7 +350,7 @@ fun SendGiftDialog(
                         .put("p_message", if (msg.isBlank()) JSONObject.NULL else msg.trim())
                     val e = Api.problem(Api.rest("POST", "rpc/send_gift", body))
                     busy = false
-                    if (e == null) { toast(ctx, "Подарок отправлен"); onSent() } else err = e
+                    if (e == null) { GiftSound.play(ctx, giftId); toast(ctx, "Подарок отправлен"); onSent() } else err = e
                 }
             }) { Text("Отправить за $cost ★") }
         },
