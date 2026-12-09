@@ -16,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
@@ -34,10 +33,13 @@ fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_SHORT).show
 /** Место под плавающий док; вне вкладок главного экрана равно нулю */
 val LocalDockSpace = compositionLocalOf { 0.dp }
 
-/** Индикатор загрузки Material 3 Expressive (меняющаяся фигура в контейнере) */
+/** Индикатор загрузки Material 3 Expressive (меняющаяся фигура в контейнере); в Retro — просто текст */
 @Composable
 fun Loading(modifier: Modifier = Modifier.fillMaxWidth().padding(24.dp)) {
-    Box(modifier, Alignment.Center) { ContainedLoadingIndicator() }
+    Box(modifier, Alignment.Center) {
+        if (Prefs.design == "retro") Text("Загрузка…", color = MaterialTheme.colorScheme.onSurface)
+        else ContainedLoadingIndicator()
+    }
 }
 
 /**
@@ -49,17 +51,21 @@ fun CircularProgressIndicator() {
     Loading()
 }
 
-/** Клик с плавным нажатием (лёгкое сжатие) */
+/** Клик с плавным нажатием (лёгкое сжатие); в Retro без анимации */
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(if (pressed) 0.97f else 1f, label = "press")
-    this.scale(s).clickable(interactionSource = src, indication = LocalIndication.current, onClick = onClick)
+    this.scale(if (Prefs.design == "retro") 1f else s).clickable(interactionSource = src, indication = LocalIndication.current, onClick = onClick)
 }
 
-/** Плавное появление блока */
+/** Плавное появление блока; в Retro блок появляется сразу */
 @Composable
 fun Appear(content: @Composable () -> Unit) {
+    if (Prefs.design == "retro") {
+        content()
+        return
+    }
     val st = remember { MutableTransitionState(false).apply { targetState = true } }
     AnimatedVisibility(
         visibleState = st,
@@ -70,13 +76,14 @@ fun Appear(content: @Composable () -> Unit) {
 @Composable
 fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Appear {
+        val d = Prefs.design
         Column(Modifier.padding(top = 16.dp)) {
             Text(
                 title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
             )
             Card(
-                shape = RoundedCornerShape(28.dp),
+                shape = WinChrome.shape(d, 28.dp), border = WinChrome.cardBorder(d),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) { Column(content = content) }
         }
@@ -85,7 +92,7 @@ fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun IconBadge(icon: ImageVector) {
-    Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp)), Alignment.Center) {
+    Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, WinChrome.shape(Prefs.design, 16.dp)), Alignment.Center) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
@@ -93,9 +100,10 @@ fun IconBadge(icon: ImageVector) {
 /** Строка сегментированного списка: отдельный блок с небольшим зазором */
 @Composable
 fun NavRow(icon: ImageVector, title: String, sub: String?, onClick: () -> Unit) {
+    val d = Prefs.design
     Surface(
         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).bounceClick(onClick),
-        shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh
+        shape = WinChrome.shape(d, 6.dp), border = WinChrome.cardBorder(d), color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         ListItem(
             headlineContent = { Text(title) },
