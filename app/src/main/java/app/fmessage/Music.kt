@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.fmessage
 
@@ -12,10 +12,13 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,6 +29,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +76,9 @@ object Music {
     var repeat by mutableIntStateOf(0)
     var index by mutableIntStateOf(-1)
     var queue by mutableStateOf<List<Track>>(emptyList())
+
+    /** Если true, приложение открывает плеер (например, нажатие на музыку в профиле — любого, своём или чужом) и само сбрасывает его */
+    var openRequest by mutableStateOf(false)
 
     /** в очереди есть трек (мини-плеер показывается) */
     val active: Boolean get() = currentId != null
@@ -234,22 +243,32 @@ private fun Artwork(url: String?, size: Dp, corner: Dp = 12.dp) {
     }
 }
 
-/** Мини-плеер: показывается, пока есть трек в очереди; нажатие открывает полный плеер */
+/** Положение в треке: обновляется пока играет музыка */
+@Composable
+private fun rememberPosition(everyMs: Long): State<Long> {
+    val pos = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Music.currentId, Music.wantPlay) {
+        pos.longValue = Music.position()
+        while (Music.wantPlay) { delay(everyMs); pos.longValue = Music.position() }
+    }
+    return pos
+}
+
+/**
+ * Мини-плеер: плавающая карточка над доком, пока есть трек в очереди. Внизу — волнистая (плавающая) линейная
+ * полоска прогресса Material 3 Expressive. Нажатие на карточку открывает полный плеер.
+ */
 @Composable
 fun MiniPlayer(onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    var pos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Music.currentId, Music.wantPlay) {
-        pos = Music.position()
-        while (Music.wantPlay) { delay(500); pos = Music.position() }
-    }
+    val pos by rememberPosition(500)
     val frac = if (Music.durationMs > 0) (pos.toFloat() / Music.durationMs).coerceIn(0f, 1f) else 0f
     Surface(
-        onClick = onOpen, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp, modifier = modifier.fillMaxWidth()
+        onClick = onOpen, shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp, modifier = modifier.fillMaxWidth()
     ) {
-        Column {
-            Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(Music.art, 44.dp)
+        Column(Modifier.padding(bottom = 8.dp)) {
+            Row(Modifier.padding(start = 10.dp, end = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(Music.art, 44.dp, 14.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(Music.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -264,12 +283,18 @@ fun MiniPlayer(onOpen: () -> Unit, modifier: Modifier = Modifier) {
                 }
                 IconButton(onClick = { Music.next() }) { Icon(Icons.Filled.SkipNext, "Следующий") }
             }
-            LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(3.dp))
+            LinearWavyProgressIndicator(
+                progress = { frac },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            )
         }
     }
 }
 
-/** Полный плеер Material 3: «Сейчас играет», музыка на телефоне, музыка из профилей */
+/**
+ * Полный плеер Material 3: вкладки «Играет», «Телефон» (музыка из памяти телефона) и «Профили» (музыка пользователей).
+ * На библиотечных вкладках внизу остаётся мини-плеер, чтобы управлять музыкой без перехода.
+ */
 @Composable
 fun PlayerScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -282,49 +307,49 @@ fun PlayerScreen(onBack: () -> Unit) {
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent, topBar = {
-        TopAppBar(
+    Scaffold(containerColor = Color.Transparent, topBar = {
+        CenterAlignedTopAppBar(
             title = { Text("Плеер") },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
         )
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = section == 0, onClick = { section = 0 }, label = { Text("Сейчас играет") },
-                    leadingIcon = { Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)) }
+            PrimaryTabRow(selectedTabIndex = section, containerColor = Color.Transparent) {
+                Tab(
+                    selected = section == 0, onClick = { section = 0 }, text = { Text("Играет") },
+                    icon = { Icon(Icons.Outlined.GraphicEq, null) }
                 )
-                FilterChip(
-                    selected = section == 1, onClick = { section = 1 }, label = { Text("Телефон") },
-                    leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(18.dp)) }
+                Tab(
+                    selected = section == 1, onClick = { section = 1 }, text = { Text("Телефон") },
+                    icon = { Icon(Icons.Outlined.PhoneAndroid, null) }
                 )
-                FilterChip(
-                    selected = section == 2, onClick = { section = 2 }, label = { Text("Профили") },
-                    leadingIcon = { Icon(Icons.Outlined.People, null, Modifier.size(18.dp)) }
+                Tab(
+                    selected = section == 2, onClick = { section = 2 }, text = { Text("Профили") },
+                    icon = { Icon(Icons.Outlined.People, null) }
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            when (section) {
-                0 -> NowPlaying()
-                1 -> PhoneTab()
-                else -> ProfilesTab()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (section) {
+                    0 -> NowPlaying()
+                    1 -> PhoneTab()
+                    else -> ProfilesTab()
+                }
             }
+            if (section != 0 && Music.active) MiniPlayer(onOpen = { section = 0 }, modifier = Modifier.padding(12.dp))
         }
     }
 }
 
 @Composable
 private fun NowPlaying() {
-    var pos by remember { mutableLongStateOf(0L) }
+    val pos by rememberPosition(400)
     var drag by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(Music.currentId, Music.wantPlay) {
-        pos = Music.position()
-        while (Music.wantPlay) { delay(400); pos = Music.position() }
-    }
+    val playing = Music.wantPlay
+    // обложка «дышит»: при паузе уменьшается, при воспроизведении растёт
+    val artScale by animateFloatAsState(if (playing) 1f else 0.88f, label = "art")
+    // кнопка «Играть» меняет форму: круг на паузе, закруглённый квадрат при воспроизведении
+    val playCorner by animateDpAsState(if (playing) 28.dp else 42.dp, label = "playShape")
     if (!Music.active) {
         Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
             Text(
@@ -336,75 +361,87 @@ private fun NowPlaying() {
     }
     val dur = Music.durationMs.coerceAtLeast(1L)
     val shown = (drag ?: pos.toFloat()).coerceIn(0f, dur.toFloat())
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.height(8.dp))
-                Artwork(Music.art, 260.dp, 36.dp)
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    Music.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
-                )
-                Text(
-                    Music.artist.ifEmpty { "Исполнитель не указан" }, style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(12.dp))
-                Slider(
-                    value = shown, onValueChange = { drag = it },
-                    onValueChangeFinished = { drag?.let { Music.seek(it.toLong()); pos = it.toLong() }; drag = null },
-                    valueRange = 0f..dur.toFloat(), enabled = Music.durationMs > 0
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    Text(mmss(shown.toLong()), style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.weight(1f))
-                    Text(mmss(Music.durationMs), style = MaterialTheme.typography.labelMedium)
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), Color.Transparent))
+        )
+    ) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(40.dp), shadowElevation = 12.dp,
+                        modifier = Modifier.graphicsLayer { scaleX = artScale; scaleY = artScale }
+                    ) { Artwork(Music.art, 280.dp, 40.dp) }
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        Music.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+                    )
+                    Text(
+                        Music.artist.ifEmpty { "Исполнитель не указан" }, style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    // волнистая линейная полоска + прозрачный ползунок поверх неё для перемотки
+                    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                        LinearWavyProgressIndicator(
+                            progress = { shown / dur.toFloat() },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                        )
+                        Slider(
+                            value = shown, onValueChange = { drag = it },
+                            onValueChangeFinished = { drag?.let { Music.seek(it.toLong()) }; drag = null },
+                            valueRange = 0f..dur.toFloat(), enabled = Music.durationMs > 0,
+                            colors = SliderDefaults.colors(
+                                activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
+                                disabledActiveTrackColor = Color.Transparent, disabledInactiveTrackColor = Color.Transparent
+                            )
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                        Text(mmss(shown.toLong()), style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.weight(1f))
+                        Text(mmss(Music.durationMs), style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalIconToggleButton(checked = Music.shuffle, onCheckedChange = { Music.toggleShuffle() }) {
+                            Icon(Icons.Filled.Shuffle, "Вперемешку")
+                        }
+                        FilledTonalIconButton(onClick = { Music.prev() }, modifier = Modifier.size(60.dp), shape = RoundedCornerShape(22.dp)) {
+                            Icon(Icons.Filled.SkipPrevious, "Предыдущий", Modifier.size(32.dp))
+                        }
+                        FilledIconButton(onClick = { Music.toggle() }, modifier = Modifier.size(84.dp), shape = RoundedCornerShape(playCorner)) {
+                            Icon(
+                                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                if (playing) "Пауза" else "Играть", Modifier.size(44.dp)
+                            )
+                        }
+                        FilledTonalIconButton(onClick = { Music.next() }, modifier = Modifier.size(60.dp), shape = RoundedCornerShape(22.dp)) {
+                            Icon(Icons.Filled.SkipNext, "Следующий", Modifier.size(32.dp))
+                        }
+                        FilledTonalIconToggleButton(checked = Music.repeat != M3Player.REPEAT_MODE_OFF, onCheckedChange = { Music.cycleRepeat() }) {
+                            Icon(if (Music.repeat == M3Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, "Повтор")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { Music.stop() }) { Text("Остановить и очистить очередь") }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Очередь · ${Music.queue.size}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { Music.toggleShuffle() }) {
-                        Icon(
-                            Icons.Filled.Shuffle, "Вперемешку",
-                            tint = if (Music.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { Music.prev() }, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Filled.SkipPrevious, "Предыдущий", Modifier.size(36.dp))
-                    }
-                    FilledIconButton(onClick = { Music.toggle() }, modifier = Modifier.size(76.dp)) {
-                        Icon(
-                            if (Music.wantPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            if (Music.wantPlay) "Пауза" else "Играть", Modifier.size(40.dp)
-                        )
-                    }
-                    IconButton(onClick = { Music.next() }, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Filled.SkipNext, "Следующий", Modifier.size(36.dp))
-                    }
-                    IconButton(onClick = { Music.cycleRepeat() }) {
-                        Icon(
-                            if (Music.repeat == M3Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, "Повтор",
-                            tint = if (Music.repeat != M3Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                TextButton(onClick = { Music.stop() }) { Text("Остановить и очистить очередь") }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Очередь · ${Music.queue.size}", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.fillMaxWidth()
+            }
+            itemsIndexed(Music.queue) { i, t ->
+                val cur = i == Music.index
+                ListItem(
+                    headlineContent = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (cur) FontWeight.Bold else null) },
+                    supportingContent = { Text(t.artist.ifEmpty { "—" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Artwork(t.art, 44.dp) },
+                    colors = ListItemDefaults.colors(containerColor = if (cur) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
+                    modifier = Modifier.clickable { Music.jump(i) }
                 )
             }
-        }
-        itemsIndexed(Music.queue) { i, t ->
-            val cur = i == Music.index
-            ListItem(
-                headlineContent = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (cur) FontWeight.Bold else null) },
-                supportingContent = { Text(t.artist.ifEmpty { "—" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { Artwork(t.art, 44.dp) },
-                colors = ListItemDefaults.colors(containerColor = if (cur) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent),
-                modifier = Modifier.clickable { Music.jump(i) }
-            )
         }
     }
 }
@@ -417,7 +454,10 @@ private fun PhoneTab() {
     var tracks by remember { mutableStateOf<List<Track>?>(null) }
     LaunchedEffect(granted) { if (granted) tracks = Music.loadLocal(ctx) }
     if (!granted) {
-        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
             Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(12.dp))
             Text("Нужен доступ к музыке на телефоне", textAlign = TextAlign.Center)
@@ -449,21 +489,22 @@ private fun TrackList(all: List<Track>?, emptyText: String) {
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
-            q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), singleLine = true,
+            q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
+            shape = RoundedCornerShape(28.dp),
             placeholder = { Text("Поиск") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }
         )
         if (list.isNotEmpty()) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { Music.play(ctx, list, 0, false) }) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Играть")
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Играть всё")
             }
-            OutlinedButton(onClick = { Music.play(ctx, list, list.indices.random(), true) }) {
+            FilledTonalButton(onClick = { Music.play(ctx, list, list.indices.random(), true) }) {
                 Icon(Icons.Filled.Shuffle, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Вперемешку")
             }
         }
         if (list.isEmpty()) Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
             Text(emptyText, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
             itemsIndexed(list, key = { _, t -> t.id }) { i, t ->
                 val cur = Music.currentId == t.id
                 ListItem(
@@ -481,7 +522,7 @@ private fun TrackList(all: List<Track>?, emptyText: String) {
                             tint = MaterialTheme.colorScheme.primary
                         )
                     },
-                    colors = ListItemDefaults.colors(containerColor = if (cur) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent),
+                    colors = ListItemDefaults.colors(containerColor = if (cur) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
                     modifier = Modifier.clickable { if (cur) Music.toggle() else Music.play(ctx, list, i, false) }
                 )
             }

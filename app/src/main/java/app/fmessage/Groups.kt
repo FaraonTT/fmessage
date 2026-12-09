@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,9 +51,12 @@ private suspend fun loadGroupMessages(id: Long): List<GMsg>? = runCatching {
     }.reversed()
 }.getOrNull()
 
-/** Полоса вверху вкладки «Чаты»: мои группы и каналы, создание и вступление по адресу */
+/**
+ * Полоса вверху вкладки «Чаты»: плеер, создание группы/канала, вступление по адресу и мои группы и каналы.
+ * Чип «Плеер» (если передан onPlayer) стоит сразу перед «+ Группа» и «+ Канал»; пока играет музыка, в нём название трека.
+ */
 @Composable
-fun GroupsStrip(onOpen: (Long) -> Unit) {
+fun GroupsStrip(onOpen: (Long) -> Unit, onPlayer: (() -> Unit)? = null) {
     var list by remember { mutableStateOf<List<GChat>>(emptyList()) }
     var dlg by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
@@ -61,6 +65,13 @@ fun GroupsStrip(onOpen: (Long) -> Unit) {
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onPlayer != null) AssistChip(
+            onClick = onPlayer,
+            label = { Text(if (Music.active) Music.title.take(16) else "Плеер", maxLines = 1) },
+            leadingIcon = { Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)) },
+            colors = if (Music.active) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            else AssistChipDefaults.assistChipColors()
+        )
         AssistChip(onClick = { dlg = "group" }, label = { Text("Группа") }, leadingIcon = { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)) })
         AssistChip(onClick = { dlg = "channel" }, label = { Text("Канал") }, leadingIcon = { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)) })
         AssistChip(onClick = { dlg = "join" }, label = { Text("Вступить") })
