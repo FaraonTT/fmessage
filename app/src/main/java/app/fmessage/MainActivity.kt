@@ -16,6 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -118,10 +121,19 @@ fun FTheme(content: @Composable () -> Unit) {
     else base
     val family = remember(Prefs.font) { Fonts.family(c, Prefs.font) }
     val typo = remember(family) { Typography().withFamily(family) }
-    val shapes = remember(design) { Designs.shapes(design) }
+    val retro = design == "retro"
+    // у Retro почти нулевые скругления (точный ноль ломает анимацию форм Material 3)
+    val shapes = remember(design) { if (design == "retro") WinChrome.retroShapes() else Designs.shapes(design) }
     val d = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * Prefs.textScale)) {
-        MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), shapes = shapes, typography = typo, content = content)
+        if (retro) {
+            // Retro: обычная тема без Material 3 Expressive, без волны при нажатии
+            CompositionLocalProvider(LocalRippleConfiguration provides null) {
+                MaterialTheme(colorScheme = cs, shapes = shapes, typography = typo, content = content)
+            }
+        } else {
+            MaterialExpressiveTheme(colorScheme = cs, motionScheme = MotionScheme.expressive(), shapes = shapes, typography = typo, content = content)
+        }
     }
 }
 
@@ -183,65 +195,91 @@ fun App() {
     }
     val design = Prefs.design
     val darkNow = appDark()
-    // у не-Standard дизайнов экраны прозрачные, а фон рисует этот Box
-    Box(Modifier.fillMaxSize().then(if (design != "standard") Modifier.background(Designs.background(design, darkNow)) else Modifier)) {
-    Surface(Modifier.fillMaxSize(), color = if (design == "standard") MaterialTheme.colorScheme.background else Color.Transparent) {
-        if (!logged) {
-            AuthScreen { logged = true }
-        } else {
-            val p = peer
-            val g = group
-            val pg = page
-            val vu = viewUser
-            BackHandler(enabled = vu != null || p != null || g != null || pg != null) {
-                if (vu != null) viewUser = null else if (pg != null) page = null else if (g != null) group = null else peer = null
+    val win = WinChrome.isWin(design)
+    val retro = design == "retro"
+    // цвет значков статус-бара: под синим заголовком XP и Retro светлые, под голубым стеклом Aero тёмные
+    LaunchedEffect(design, darkNow) {
+        val w = (ctx as? Activity)?.window
+        if (w != null) {
+            WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightStatusBars = when (design) {
+                "xp", "retro" -> false
+                "aero" -> true
+                else -> !darkNow
             }
-            val route = when {
-                vu != null -> "user:$vu"
-                p != null -> "chat:$p"
-                g != null -> "group:$g"
-                pg != null -> "page:$pg"
-                else -> "home"
-            }
-            // key: после смены аккаунта все экраны создаются заново и загружают данные нового аккаунта
-            key(epoch) {
-                AnimatedContent(
-                    targetState = route,
-                    transitionSpec = {
-                        (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith fadeOut(tween(140))
-                    },
-                    label = "root"
-                ) { k ->
-                    when {
-                        k.startsWith("user:") -> {
-                            val id = k.removePrefix("user:")
-                            OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
-                        }
-                        k.startsWith("chat:") -> {
-                            val id = k.removePrefix("chat:")
-                            ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
-                        }
-                        k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
-                        k == "page:gifts" -> GiftsPage { page = null }
-                        k == "page:premium" -> FinanceHost("fPremium", { page = null }) { PremiumScreen { page = it } }
-                        k == "page:stars" -> FinanceHost("fStars", { page = null }) { StarsScreen { page = it } }
-                        k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
-                        k == "page:admin" -> Scaffold(topBar = {
-                            TopAppBar(
-                                title = { Text("Админ-панель") },
-                                navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+        }
+    }
+    val body: @Composable () -> Unit = {
+        Surface(Modifier.fillMaxSize(), color = if (design == "standard") MaterialTheme.colorScheme.background else Color.Transparent) {
+            if (!logged) {
+                AuthScreen { logged = true }
+            } else {
+                val p = peer
+                val g = group
+                val pg = page
+                val vu = viewUser
+                BackHandler(enabled = vu != null || p != null || g != null || pg != null) {
+                    if (vu != null) viewUser = null else if (pg != null) page = null else if (g != null) group = null else peer = null
+                }
+                val route = when {
+                    vu != null -> "user:$vu"
+                    p != null -> "chat:$p"
+                    g != null -> "group:$g"
+                    pg != null -> "page:$pg"
+                    else -> "home"
+                }
+                // key: после смены аккаунта все экраны создаются заново и загружают данные нового аккаунта
+                key(epoch) {
+                    AnimatedContent(
+                        targetState = route,
+                        transitionSpec = {
+                            if (retro) EnterTransition.None togetherWith ExitTransition.None
+                            else (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith fadeOut(tween(140))
+                        },
+                        label = "root"
+                    ) { k ->
+                        when {
+                            k.startsWith("user:") -> {
+                                val id = k.removePrefix("user:")
+                                OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
+                            }
+                            k.startsWith("chat:") -> {
+                                val id = k.removePrefix("chat:")
+                                ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
+                            }
+                            k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
+                            k == "page:gifts" -> GiftsPage { page = null }
+                            k == "page:premium" -> FinanceHost("fPremium", { page = null }) { PremiumScreen { page = it } }
+                            k == "page:stars" -> FinanceHost("fStars", { page = null }) { StarsScreen { page = it } }
+                            k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
+                            k == "page:admin" -> Scaffold(topBar = {
+                                TopAppBar(
+                                    title = { Text("Админ-панель") },
+                                    navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+                                )
+                            }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
+                            k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
+                            else -> Home(
+                                tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onGroup = { group = it },
+                                onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
                             )
-                        }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
-                        k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
-                        else -> Home(
-                            tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onGroup = { group = it },
-                            onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
-                        )
+                        }
                     }
                 }
             }
         }
     }
+    if (win) {
+        // Win XP / Aero / Retro: рамка окна и заголовок; статус-бар уже занят заголовком, поэтому экраны внутри его не добавляют
+        Column(Modifier.fillMaxSize().background(WinChrome.frame(design))) {
+            WinTitleBar(design)
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = WinChrome.frameWidth(design))
+                    .background(Designs.background(design, darkNow)).consumeWindowInsets(WindowInsets.statusBars)
+            ) { body() }
+        }
+    } else {
+        // у не-Standard дизайнов экраны прозрачные, а фон рисует этот Box
+        Box(Modifier.fillMaxSize().then(if (design != "standard") Modifier.background(Designs.background(design, darkNow)) else Modifier)) { body() }
     }
 }
 
@@ -250,46 +288,63 @@ fun Home(
     tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onGroup: (Long) -> Unit,
     onPage: (String) -> Unit, onLogout: () -> Unit
 ) {
-    val dock = 96.dp
-    Scaffold { pad ->
-        Box(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalDockSpace provides dock) {
-                AnimatedContent(
-                    targetState = tab,
-                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(120)) },
-                    modifier = Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad),
-                    label = "tabs"
-                ) { t ->
-                    when (t) {
-                        Tab.Chats -> Column(Modifier.fillMaxSize()) {
-                            GroupsStrip(onGroup)
-                            Box(Modifier.weight(1f)) { ChatsScreen(onOpen) }
-                        }
-                        Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
-                        Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
-                        Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
-                        Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
-                            AccountBar(onAdd = { onPage("addaccount") })
-                            Box(Modifier.weight(1f)) { SettingsScreen(isAdmin, onPage, onLogout) }
-                        }
+    val design = Prefs.design
+    val win = WinChrome.isWin(design)
+    val retro = design == "retro"
+    // у Win-дизайнов панель вкладок приклеена к низу и не перекрывает содержимое, зазор под неё не нужен
+    val dock = if (win) 0.dp else 96.dp
+    val body: @Composable (Modifier) -> Unit = { mod ->
+        CompositionLocalProvider(LocalDockSpace provides dock) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    if (retro) EnterTransition.None togetherWith ExitTransition.None
+                    else fadeIn(tween(240)) togetherWith fadeOut(tween(120))
+                },
+                modifier = mod,
+                label = "tabs"
+            ) { t ->
+                when (t) {
+                    Tab.Chats -> Column(Modifier.fillMaxSize()) {
+                        GroupsStrip(onGroup)
+                        Box(Modifier.weight(1f)) { ChatsScreen(onOpen) }
+                    }
+                    Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
+                    Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
+                    Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
+                    Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
+                        AccountBar(onAdd = { onPage("addaccount") })
+                        Box(Modifier.weight(1f)) { SettingsScreen(isAdmin, onPage, onLogout) }
                     }
                 }
             }
-            HorizontalFloatingToolbar(
-                expanded = true,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = pad.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset)
-            ) {
-                Tab.values().forEach { t ->
-                    val sel = tab == t
-                    ToggleButton(
-                        checked = sel, onCheckedChange = { onTab(t) },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(if (sel) t.on else t.off, contentDescription = t.label)
-                        if (sel) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(t.label, maxLines = 1)
+        }
+    }
+    Scaffold { pad ->
+        if (win) {
+            Column(Modifier.fillMaxSize()) {
+                body(Modifier.weight(1f).fillMaxWidth().padding(top = pad.calculateTopPadding()).consumeWindowInsets(pad))
+                WinTaskbar(design, tab, onTab)
+            }
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                body(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad))
+                HorizontalFloatingToolbar(
+                    expanded = true,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = pad.calculateBottomPadding() + FloatingToolbarDefaults.ScreenOffset)
+                ) {
+                    Tab.values().forEach { t ->
+                        val sel = tab == t
+                        ToggleButton(
+                            checked = sel, onCheckedChange = { onTab(t) },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(if (sel) t.on else t.off, contentDescription = t.label)
+                            if (sel) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(t.label, maxLines = 1)
+                            }
                         }
                     }
                 }
