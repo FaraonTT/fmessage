@@ -88,8 +88,8 @@ object Fx {
 
     fun transition(style: String, dir: Int, root: Boolean): ContentTransform = when (style) {
         "sandevistan" ->
-            (fadeIn(tween(180)) + slideInHorizontally(tween(if (root) 720 else 560, FxEase)) { full -> dir * full / (if (root) 3 else 4) }) togetherWith
-                (fadeOut(tween(120)) + slideOutHorizontally(tween(260, FastOutLinearInEasing)) { full -> -dir * full / 10 })
+            (fadeIn(tween(180)) + slideInHorizontally(tween(durationMillis = if (root) 720 else 560, easing = FxEase)) { full -> dir * full / (if (root) 3 else 4) }) togetherWith
+                (fadeOut(tween(120)) + slideOutHorizontally(tween(durationMillis = 260, easing = FastOutLinearInEasing)) { full -> -dir * full / 10 })
         "smooth" ->
             (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
                 scaleIn(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.94f) +
@@ -150,10 +150,10 @@ fun FxHost(key: Any, dir: Int, modifier: Modifier = Modifier.fillMaxSize(), cont
         st.dir = dir
         if (style == "sandevistan") {
             p.snapTo(0f)
-            p.animateTo(1f, tween(1100, FxEase))
+            p.animateTo(1f, tween(durationMillis = 1100, easing = FxEase))
         } else {
             p.snapTo(1f - strength)
-            p.animateTo(1f, tween(max(160, (460 * strength).toInt()), LinearEasing))
+            p.animateTo(1f, tween(durationMillis = max(160, (460 * strength).toInt()), easing = LinearEasing))
         }
     }
 
