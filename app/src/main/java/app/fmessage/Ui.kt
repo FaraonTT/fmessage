@@ -92,7 +92,7 @@ fun Appear(content: @Composable () -> Unit) {
         "smooth" -> fadeIn(spring(stiffness = Spring.StiffnessLow)) +
             scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.9f) +
             slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 6 }
-        "sandevistan" -> fadeIn(tween(160)) + slideInHorizontally(tween(620, FxEase)) { -it / 4 }
+        "sandevistan" -> fadeIn(tween(160)) + slideInHorizontally(tween(durationMillis = 620, easing = FxEase)) { -it / 4 }
         "glitch" -> fadeIn(keyframes {
             durationMillis = 240
             0f at 0
