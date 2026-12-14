@@ -18,10 +18,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -53,7 +49,7 @@ val accents = linkedMapOf(
     "rose" to Accent(0xFFB0295F, 0xFFFFB0CC, 0xFFFFD9E3, 0xFF8E1047)
 )
 
-/** Пять вкладок дока: Чаты, Обзор, Игры, Профиль, Настройки. Подарки, Админ-панель и Плеер — страницы. */
+/** Пять вкладок дока: Чаты, Обзор, Игры, Профиль, Настройки. Подарки, Админ-панель, Плеер и Анимации — страницы. */
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
     Overview("Обзор", Icons.Filled.Explore, Icons.Outlined.Explore),
@@ -230,40 +226,44 @@ fun App() {
                 }
                 // key: после смены аккаунта все экраны создаются заново и загружают данные нового аккаунта
                 key(epoch) {
-                    AnimatedContent(
-                        targetState = route,
-                        transitionSpec = {
-                            if (retro) EnterTransition.None togetherWith ExitTransition.None
-                            else (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith fadeOut(tween(140))
-                        },
-                        label = "root"
-                    ) { k ->
-                        when {
-                            k.startsWith("user:") -> {
-                                val id = k.removePrefix("user:")
-                                OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
-                            }
-                            k.startsWith("chat:") -> {
-                                val id = k.removePrefix("chat:")
-                                ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
-                            }
-                            k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
-                            k == "page:gifts" -> GiftsPage { page = null }
-                            k == "page:player" -> PlayerScreen { page = null }
-                            k == "page:premium" -> FinanceHost("fPremium", { page = null }) { PremiumScreen { page = it } }
-                            k == "page:stars" -> FinanceHost("fStars", { page = null }) { StarsScreen { page = it } }
-                            k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
-                            k == "page:admin" -> Scaffold(topBar = {
-                                TopAppBar(
-                                    title = { Text("Админ-панель") },
-                                    navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+                    // Хост эффектов (Sandevistan / Glitch) рисует импульс при смене экрана; назад — направление -1
+                    FxHost(key = route, dir = if (route == "home") -1 else 1) {
+                        AnimatedContent(
+                            targetState = route,
+                            transitionSpec = {
+                                if (retro) EnterTransition.None togetherWith ExitTransition.None
+                                else Fx.transition(Prefs.anim, if (targetState == "home") -1 else 1, true)
+                            },
+                            label = "root"
+                        ) { k ->
+                            when {
+                                k.startsWith("user:") -> {
+                                    val id = k.removePrefix("user:")
+                                    OtherProfile(id, onBack = { viewUser = null }, onChat = { peer = id; viewUser = null })
+                                }
+                                k.startsWith("chat:") -> {
+                                    val id = k.removePrefix("chat:")
+                                    ChatScreen(id, onBack = { peer = null }, onProfile = { viewUser = id })
+                                }
+                                k.startsWith("group:") -> GroupChat(k.removePrefix("group:").toLong(), onBack = { group = null })
+                                k == "page:gifts" -> GiftsPage { page = null }
+                                k == "page:player" -> PlayerScreen { page = null }
+                                k == "page:anim" -> AnimScreen { page = null }
+                                k == "page:premium" -> FinanceHost("fPremium", { page = null }) { PremiumScreen { page = it } }
+                                k == "page:stars" -> FinanceHost("fStars", { page = null }) { StarsScreen { page = it } }
+                                k == "page:addaccount" -> AuthScreen(onBack = { page = null }) { Api.accountEpoch++ }
+                                k == "page:admin" -> Scaffold(topBar = {
+                                    TopAppBar(
+                                        title = { Text("Админ-панель") },
+                                        navigationIcon = { IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } }
+                                    )
+                                }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
+                                k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
+                                else -> Home(
+                                    tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onGroup = { group = it },
+                                    onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
                                 )
-                            }) { pad -> Box(Modifier.padding(pad).fillMaxSize()) { if (isAdmin) AdminScreen() } }
-                            k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
-                            else -> Home(
-                                tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onGroup = { group = it },
-                                onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
-                            )
+                            }
                         }
                     }
                 }
@@ -297,33 +297,44 @@ fun Home(
     val miniH = if (Music.active) 68.dp else 0.dp
     // у Win-дизайнов панель вкладок приклеена к низу и не перекрывает содержимое (мини-плеер там в колонке), зазор не нужен
     val dock = if (win) 0.dp else 96.dp + miniH
+    // направление смены вкладки для эффектов: вправо (+1), если новая вкладка правее предыдущей
+    val lastTab = remember { mutableIntStateOf(tab.ordinal) }
+    val tabDir = if (tab.ordinal >= lastTab.intValue) 1 else -1
+    SideEffect { lastTab.intValue = tab.ordinal }
     val body: @Composable (Modifier) -> Unit = { mod ->
         CompositionLocalProvider(LocalDockSpace provides dock) {
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = {
-                    if (retro) EnterTransition.None togetherWith ExitTransition.None
-                    else fadeIn(tween(240)) togetherWith fadeOut(tween(120))
-                },
-                modifier = mod,
-                label = "tabs"
-            ) { t ->
-                when (t) {
-                    Tab.Chats -> Column(Modifier.fillMaxSize()) {
-                        GroupsStrip(onGroup)
-                        Box(Modifier.weight(1f)) { ChatsScreen(onOpen) }
-                    }
-                    Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
-                    Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
-                    Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
-                    Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
-                        AccountBar(onAdd = { onPage("addaccount") })
-                        AssistChip(
-                            onClick = { onPage("player") }, label = { Text("Музыкальный плеер") },
-                            leadingIcon = { Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)) },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                        Box(Modifier.weight(1f)) { SettingsScreen(isAdmin, onPage, onLogout) }
+            FxHost(key = tab, dir = tabDir, modifier = mod) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        if (retro) EnterTransition.None togetherWith ExitTransition.None
+                        else Fx.transition(Prefs.anim, if (targetState.ordinal >= initialState.ordinal) 1 else -1, false)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "tabs"
+                ) { t ->
+                    when (t) {
+                        Tab.Chats -> Column(Modifier.fillMaxSize()) {
+                            GroupsStrip(onGroup)
+                            Box(Modifier.weight(1f)) { ChatsScreen(onOpen) }
+                        }
+                        Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
+                        Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
+                        Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
+                        Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
+                            AccountBar(onAdd = { onPage("addaccount") })
+                            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AssistChip(
+                                    onClick = { onPage("player") }, label = { Text("Музыкальный плеер") },
+                                    leadingIcon = { Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)) }
+                                )
+                                AssistChip(
+                                    onClick = { onPage("anim") }, label = { Text("Анимации") },
+                                    leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp)) }
+                                )
+                            }
+                            Box(Modifier.weight(1f)) { SettingsScreen(isAdmin, onPage, onLogout) }
+                        }
                     }
                 }
             }

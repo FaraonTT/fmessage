@@ -5,10 +5,18 @@ package app.fmessage
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -51,15 +59,28 @@ fun CircularProgressIndicator() {
     Loading()
 }
 
-/** Клик с плавным нажатием (лёгкое сжатие); в Retro без анимации */
+/** Клик с нажатием, зависящим от стиля анимации (Prefs.anim); в Retro без анимации */
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) 0.97f else 1f, label = "press")
+    val style = Prefs.anim
+    val spec: AnimationSpec<Float> = when (style) {
+        "smooth" -> spring(dampingRatio = 0.5f, stiffness = 500f)
+        "sandevistan" -> tween(70)
+        "glitch" -> snap()
+        else -> spring()
+    }
+    val down = when (style) {
+        "smooth" -> 0.95f
+        "sandevistan" -> 0.94f
+        "glitch" -> 0.96f
+        else -> 0.97f
+    }
+    val s by animateFloatAsState(if (pressed) down else 1f, spec, label = "press")
     this.scale(if (Prefs.design == "retro") 1f else s).clickable(interactionSource = src, indication = LocalIndication.current, onClick = onClick)
 }
 
-/** Плавное появление блока; в Retro блок появляется сразу */
+/** Появление блока по стилю анимации; в Retro блок появляется сразу */
 @Composable
 fun Appear(content: @Composable () -> Unit) {
     if (Prefs.design == "retro") {
@@ -67,10 +88,23 @@ fun Appear(content: @Composable () -> Unit) {
         return
     }
     val st = remember { MutableTransitionState(false).apply { targetState = true } }
-    AnimatedVisibility(
-        visibleState = st,
-        enter = fadeIn(tween(350)) + slideInVertically(tween(350)) { it / 8 }
-    ) { content() }
+    val enter: EnterTransition = when (Prefs.anim) {
+        "smooth" -> fadeIn(spring(stiffness = Spring.StiffnessLow)) +
+            scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.9f) +
+            slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 6 }
+        "sandevistan" -> fadeIn(tween(160)) + slideInHorizontally(tween(620, FxEase)) { -it / 4 }
+        "glitch" -> fadeIn(keyframes {
+            durationMillis = 240
+            0f at 0
+            0.9f at 50
+            0.1f at 90
+            1f at 140
+            0.5f at 180
+            1f at 240
+        })
+        else -> fadeIn(tween(350)) + slideInVertically(tween(350)) { it / 8 }
+    }
+    AnimatedVisibility(visibleState = st, enter = enter) { content() }
 }
 
 @Composable
