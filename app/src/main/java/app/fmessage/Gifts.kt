@@ -43,6 +43,12 @@ object GiftState {
     var version by mutableIntStateOf(0)
 }
 
+/** Подарок только ко дню рождения: в магазине его нет, получателю его можно отправить лишь в день рождения */
+const val BIRTHDAY_GIFT = "happy_birthday"
+
+/** Цена для подписи: 0 ★ — «Бесплатно» */
+fun priceText(price: Int): String = if (price <= 0) "Бесплатно" else "$price ★"
+
 /** Иконка подарка Void Star: четырёхлучевая фиолетовая звезда с сияющим центром */
 @Composable
 fun VoidStar(modifier: Modifier = Modifier) {
@@ -107,6 +113,7 @@ fun giftColors(id: String): Pair<Color, Color> = when (id) {
     "glass" -> Color(0xFF4FC3F7) to Color(0xFF0B3C5D)
     "portal" -> Color(0xFF2979FF) to Color(0xFF08183D)
     "totem" -> Color(0xFFFFC107) to Color(0xFF4A3300)
+    BIRTHDAY_GIFT -> Color(0xFFFF5FA2) to Color(0xFF4A0A2B)
     else -> {
         val h = ((id.hashCode() and 0x7fffffff) % 360).toFloat()
         Color.hsv(h, 0.55f, 0.85f) to Color.hsv(h, 0.75f, 0.42f)
@@ -226,7 +233,7 @@ fun GiftDetailDialog(g: UserGift, onDismiss: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(
-                            onClick = { mode = "transfer" }, modifier = Modifier.weight(1f),
+                            onClick = { mode = "transfer" }, enabled = g.giftId != BIRTHDAY_GIFT, modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp)
                         ) { Text("Передать") }
                         FilledTonalButton(
@@ -335,7 +342,8 @@ fun SendGiftDialog(
                 if (toId == null) OutlinedTextField(nick, { nick = it.lowercase().trim() }, label = { Text("Ник получателя") }, singleLine = true)
                 else Text("Получатель: @$toNick")
                 OutlinedTextField(msg, { msg = it.take(200) }, label = { Text("Сообщение (необязательно)") }, minLines = 2)
-                if (prem && cost < price) Text("Цена: $price ★, со скидкой fPremium $cost ★ · ваш баланс: ${bal ?: "…"} ★")
+                if (price <= 0) Text("Бесплатно · можно отправить один раз в год")
+                else if (prem && cost < price) Text("Цена: $price ★, со скидкой fPremium $cost ★ · ваш баланс: ${bal ?: "…"} ★")
                 else Text("Цена: $price ★ · ваш баланс: ${bal ?: "…"} ★")
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error)
             }
@@ -352,15 +360,18 @@ fun SendGiftDialog(
                     busy = false
                     if (e == null) { GiftSound.play(ctx, giftId); toast(ctx, "Подарок отправлен"); onSent() } else err = e
                 }
-            }) { Text("Отправить за $cost ★") }
+            }) { Text(if (cost <= 0) "Отправить" else "Отправить за $cost ★") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
 
-/** Выбор подарка для конкретного получателя (из чужого профиля) */
+/**
+ * Выбор подарка для конкретного получателя (из чужого профиля).
+ * Happy Birthday показывается только если у получателя сегодня день рождения (birthdayToday); сервер проверяет это ещё раз.
+ */
 @Composable
-fun GiftPicker(toId: String, toNick: String, onDismiss: () -> Unit, onSent: () -> Unit) {
+fun GiftPicker(toId: String, toNick: String, onDismiss: () -> Unit, onSent: () -> Unit, birthdayToday: Boolean = false) {
     var shop by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var pick by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(Unit) {
@@ -369,13 +380,14 @@ fun GiftPicker(toId: String, toNick: String, onDismiss: () -> Unit, onSent: () -
             shop = List(a.length()) { a.getJSONObject(it) }
         }
     }
+    val items = shop.filter { birthdayToday || it.getString("id") != BIRTHDAY_GIFT }
     val g = pick
     if (g == null) AlertDialog(
         onDismissRequest = onDismiss, title = { Text("Подарок для @$toNick") },
         text = {
-            if (shop.isEmpty()) Text("Подарков пока нет")
+            if (items.isEmpty()) Text("Подарков пока нет")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                shop.forEach { s -> GiftTile(s.getString("id"), s.getString("title"), "${s.getInt("price")} ★") { pick = s } }
+                items.forEach { s -> GiftTile(s.getString("id"), s.getString("title"), priceText(s.getInt("price"))) { pick = s } }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
@@ -398,7 +410,8 @@ fun GiftsContent() {
         runCatching { bal = Api.rows("profiles?id=eq.${Api.uid}&select=stars").getJSONObject(0).getInt("stars") }
         runCatching {
             val a = Api.rows("gifts?active=eq.true&select=*&order=sort")
-            shop = List(a.length()) { a.getJSONObject(it) }
+            // Happy Birthday в магазине не продаётся: его дарят только из профиля именинника
+            shop = List(a.length()) { a.getJSONObject(it) }.filter { it.getString("id") != BIRTHDAY_GIFT }
         }
         mine = loadGifts(Api.uid)
     }
@@ -409,10 +422,10 @@ fun GiftsContent() {
         HeroCard(Icons.Outlined.CardGiftcard, "$bal ★", "баланс fStars")
         Section("Магазин") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                shop.forEach { g -> GiftTile(g.getString("id"), g.getString("title"), "${g.getInt("price")} ★") { pick = g } }
+                shop.forEach { g -> GiftTile(g.getString("id"), g.getString("title"), priceText(g.getInt("price"))) { pick = g } }
             }
             Text(
-                "Нажмите на подарок, чтобы отправить его. Подарить можно и из профиля другого пользователя. У fPremium скидка 10%.",
+                "Нажмите на подарок, чтобы отправить его. Подарить можно и из профиля другого пользователя. У fPremium скидка 10%. Подарок Happy Birthday доступен только в профиле именинника в день его рождения.",
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -489,6 +502,6 @@ fun OtherProfile(id: String, onBack: () -> Unit, onChat: () -> Unit) {
         }
     }
     val pr = p
-    if (giftDlg && pr != null) GiftPicker(id, pr.str("nick") ?: "", { giftDlg = false }, { tick++ })
+    if (giftDlg && pr != null) GiftPicker(id, pr.str("nick") ?: "", { giftDlg = false }, { tick++ }, isBirthdayToday(pr.str("birthday")))
     if (starsDlg && pr != null) SendStarsDialog(id, pr.str("nick") ?: "", { starsDlg = false }, { starsDlg = false })
 }

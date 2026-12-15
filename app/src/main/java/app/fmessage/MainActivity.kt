@@ -316,7 +316,8 @@ fun Home(
                     when (t) {
                         Tab.Chats -> Column(Modifier.fillMaxSize()) {
                             GroupsStrip(onGroup)
-                            Box(Modifier.weight(1f)) { ChatsScreen(onOpen) }
+                            // первым в списке всегда закреплён «Общий чат»
+                            Box(Modifier.weight(1f)) { ChatsHome(onOpen, onGroup) }
                         }
                         Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
                         Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -171,11 +172,11 @@ fun RowScope.ActionBtn(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-/** Строка в стиле Telegram: значение сверху, подпись под ним; коллекционные — градиент и значок */
+/** Строка в стиле Telegram: значение сверху, подпись под ним; коллекционные — градиент и значок. tappable — строка нажимается (например, дата рождения именинника) */
 @Composable
 fun InfoRow(
     icon: ImageVector, label: String, value: String?, locked: Boolean = false,
-    collectible: Boolean = false, onClick: (() -> Unit)? = null
+    collectible: Boolean = false, tappable: Boolean = false, onClick: (() -> Unit)? = null
 ) {
     ListItem(
         headlineContent = {
@@ -196,7 +197,7 @@ fun InfoRow(
             else -> null
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (onClick != null && locked) Modifier.clickable { onClick() } else Modifier
+        modifier = if (onClick != null && (locked || tappable)) Modifier.clickable { onClick() } else Modifier
     )
 }
 
@@ -254,6 +255,7 @@ fun ProfileView(
     p: Profile, ch: JSONObject?, gifts: List<UserGift>, mine: Boolean, collectibleName: Boolean,
     onPage: (String) -> Unit, actions: @Composable RowScope.() -> Unit
 ) {
+    val ctx = LocalContext.current
     val low = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     val nick = p.str("nick") ?: "?"
     val username = p.str("username")
@@ -264,6 +266,18 @@ fun ProfileView(
     val handles = Handles(username, extra, collectibleName)
     var detail by remember { mutableStateOf<UserGift?>(null) }
     var allGifts by remember { mutableStateOf(false) }
+    // День рождения сегодня: при заходе в профиль открывается карточка на 8 секунд (играет песня), затем сворачивается в дату;
+    // снова открыть можно тапом по дате рождения
+    val bdToday = isBirthdayToday(p.str("birthday"))
+    var cardOpen by remember(userId, bdToday) { mutableStateOf(bdToday) }
+    LaunchedEffect(cardOpen) {
+        if (cardOpen) {
+            BirthdaySong.start(ctx)
+            delay(8000)
+            cardOpen = false
+        } else BirthdaySong.stop()
+    }
+    DisposableEffect(Unit) { onDispose { BirthdaySong.stop() } }
     val ring: Brush = if (p.premium) Brush.sweepGradient(listOf(Color(0xFFFFC857), Color(0xFFFF8A5B), Color(0xFFFFC857)))
     else SolidColor(MaterialTheme.colorScheme.background)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp + LocalDockSpace.current)) {
@@ -311,6 +325,7 @@ fun ProfileView(
         Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             actions()
         }
+        if (bdToday) BirthdayCard(nick, cardOpen)
         val url = p.str("music_url")
         if (mine || url != null) Appear {
             Card(shape = RoundedCornerShape(28.dp), colors = low, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp).fillMaxWidth()) {
@@ -337,7 +352,11 @@ fun ProfileView(
                 )
                 if (mine || handles.names.isNotEmpty()) UsernamesRow(handles)
                 if (mine || about != null) InfoRow(Icons.Outlined.Info, "О себе", about)
-                if (mine || bd != null) InfoRow(Icons.Outlined.Cake, "День рождения", bd)
+                if (mine || bd != null) InfoRow(
+                    Icons.Outlined.Cake, if (bdToday) "День рождения · нажмите, чтобы открыть открытку" else "День рождения",
+                    if (bdToday && bd != null) "$bd 🎂" else bd,
+                    tappable = bdToday, onClick = if (bdToday) ({ cardOpen = true }) else null
+                )
                 if (mine) {
                     InfoRow(Icons.Outlined.LocationOn, "Адрес", addr, locked = !p.premium, onClick = { onPage("premium") })
                     InfoRow(Icons.Outlined.Schedule, "Часы работы", hrs, locked = !p.premium, onClick = { onPage("premium") })

@@ -6,7 +6,7 @@ import android.media.MediaPlayer
 
 /**
  * Картинки и звуки подарков лежат в папке gifts/ репозитория (logo/ и sounds/): Gradle кладёт её в assets приложения.
- * У Void Star своей картинки нет, он по-прежнему рисуется кодом; звук есть у всех шести.
+ * У Void Star своей картинки нет, он по-прежнему рисуется кодом; звук есть у всех подарков.
  */
 object GiftSound {
     /** id подарка -> файл картинки в gifts/logo */
@@ -15,7 +15,8 @@ object GiftSound {
         "glass" to "glass.jpg",
         "portal" to "portal.jpg",
         "tnt" to "tnt.jpg",
-        "totem" to "totem.jpg"
+        "totem" to "totem.jpg",
+        "happy_birthday" to "happy.jpg"
     )
 
     /** id подарка -> файл звука в gifts/sounds */
@@ -25,7 +26,8 @@ object GiftSound {
         "glass" to "glass.mp3",
         "portal" to "portal.mp3",
         "tnt" to "tnt.mp3",
-        "totem" to "totem.mp3"
+        "totem" to "totem.mp3",
+        "happy_birthday" to "happy.mp3"
     )
 
     private var player: MediaPlayer? = null
