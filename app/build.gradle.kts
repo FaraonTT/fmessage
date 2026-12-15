@@ -12,9 +12,9 @@ android {
         applicationId = "app.fmessage"
         minSdk = 26
         targetSdk = 35
-        // versionName 1.4 задан заказчиком; versionCode продолжает счёт, иначе APK не поставится поверх 3.4 (code 21)
-        versionCode = 22
-        versionName = "1.4"
+        // нумерация версий по решению заказчика: 1.4, 1.5…; versionCode продолжает счёт, иначе APK не поставится поверх 3.4 (code 21)
+        versionCode = 23
+        versionName = "1.5"
     }
     buildFeatures { compose = true }
     compileOptions {
