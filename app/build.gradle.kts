@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // нумерация версий по решению заказчика: 1.4, 1.5…; versionCode продолжает счёт, иначе APK не поставится поверх 3.4 (code 21)
-        versionCode = 23
-        versionName = "1.5"
+        versionCode = 24
+        versionName = "1.6"
     }
     buildFeatures { compose = true }
     compileOptions {

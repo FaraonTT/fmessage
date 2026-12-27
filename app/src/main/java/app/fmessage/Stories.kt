@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -160,11 +162,70 @@ private fun NewStoryButton(onClick: () -> Unit) {
             Modifier.size(68.dp).padding(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
             Alignment.Center
         ) { Icon(Icons.Outlined.Add, "Новая история", tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-        Text("Новая", style = MaterialTheme.typography.labelSmall)
+        Text("История", style = MaterialTheme.typography.labelSmall)
     }
 }
 
-/** Вкладка «Обзор»: лента историй, мои истории, архив */
+/** Окно на весь экран поверх приложения и дока */
+@Composable
+private fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalDockSpace provides 0.dp) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) { content() }
+        }
+    }
+}
+
+/** Полоса историй над списком чатов; просмотр, создание и архив открываются прямо из «Чатов» */
+@Composable
+fun StoriesStrip() {
+    var stories by remember { mutableStateOf<List<Story>>(emptyList()) }
+    var seen by remember { mutableStateOf(setOf<Long>()) }
+    var tick by remember { mutableIntStateOf(0) }
+    var viewer by remember { mutableStateOf<List<Story>?>(null) }
+    var startAt by remember { mutableIntStateOf(0) }
+    var create by remember { mutableStateOf(false) }
+    var archive by remember { mutableStateOf(false) }
+    LaunchedEffect(tick) {
+        while (true) {
+            loadActiveStories()?.let { stories = it }
+            seen = loadSeen()
+            delay(30000)
+        }
+    }
+    val mine = stories.filter { it.userId == Api.uid }
+    val others = stories.filter { it.userId != Api.uid }.groupBy { it.userId }.values.toList()
+        .sortedBy { g -> g.all { it.id in seen } }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        NewStoryButton { create = true }
+        if (mine.isNotEmpty()) StoryRing("Вы", mine.first().avatar, false) { viewer = mine; startAt = 0 }
+        others.forEach { g ->
+            StoryRing(g.first().nick, g.first().avatar, g.any { it.id !in seen }) {
+                viewer = g
+                startAt = g.indexOfFirst { it.id !in seen }.coerceAtLeast(0)
+            }
+        }
+        Column(Modifier.width(72.dp).clickable { archive = true }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(68.dp).padding(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
+                Icon(Icons.Outlined.History, "Архив историй")
+            }
+            Text("Архив", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+    if (archive) FullScreen({ archive = false }) {
+        StoryArchive(onBack = { archive = false }, onOpen = { list, i -> viewer = list; startAt = i })
+    }
+    val vw = viewer
+    if (vw != null) FullScreen({ viewer = null; tick++ }) {
+        StoryViewer(vw, startAt, onClose = { viewer = null; tick++ })
+    }
+    if (create) CreateStoryDialog(onDismiss = { create = false }, onDone = { create = false; tick++ })
+}
+
+/** Прежняя вкладка «Обзор» (из дока убрана, истории теперь в «Чатах») */
 @Composable
 fun StoriesOverview() {
     var stories by remember { mutableStateOf<List<Story>?>(null) }

@@ -49,10 +49,9 @@ val accents = linkedMapOf(
     "rose" to Accent(0xFFB0295F, 0xFFFFB0CC, 0xFFFFD9E3, 0xFF8E1047)
 )
 
-/** Пять вкладок дока: Чаты, Обзор, Игры, Профиль, Настройки. Подарки, Админ-панель, Плеер и Анимации — страницы. */
+/** Четыре вкладки дока: Чаты (там же истории), Игры, Профиль, Настройки. Подарки, Админ-панель, Плеер и Анимации — страницы. */
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     Chats("Чаты", Icons.Filled.Chat, Icons.Outlined.Chat),
-    Overview("Обзор", Icons.Filled.Explore, Icons.Outlined.Explore),
     Games("Игры", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports),
     Profile("Профиль", Icons.Filled.Person, Icons.Outlined.Person),
     Settings("Настройки", Icons.Filled.Settings, Icons.Outlined.Settings)
@@ -261,7 +260,7 @@ fun App() {
                                 k.startsWith("page:") -> PageHost(k.removePrefix("page:")) { page = null }
                                 else -> Home(
                                     tab = tab, isAdmin = isAdmin, onTab = { tab = it }, onOpen = { peer = it }, onGroup = { group = it },
-                                    onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
+                                    onUser = { viewUser = it }, onPage = { page = it }, onLogout = { sc.launch { Api.signOut() } }
                                 )
                             }
                         }
@@ -288,7 +287,7 @@ fun App() {
 @Composable
 fun Home(
     tab: Tab, isAdmin: Boolean, onTab: (Tab) -> Unit, onOpen: (String) -> Unit, onGroup: (Long) -> Unit,
-    onPage: (String) -> Unit, onLogout: () -> Unit
+    onUser: (String) -> Unit, onPage: (String) -> Unit, onLogout: () -> Unit
 ) {
     val design = Prefs.design
     val win = WinChrome.isWin(design)
@@ -314,12 +313,7 @@ fun Home(
                     label = "tabs"
                 ) { t ->
                     when (t) {
-                        Tab.Chats -> Column(Modifier.fillMaxSize()) {
-                            GroupsStrip(onGroup)
-                            // первым в списке всегда закреплён «Общий чат»
-                            Box(Modifier.weight(1f)) { ChatsHome(onOpen, onGroup) }
-                        }
-                        Tab.Overview -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { OverviewTab() }
+                        Tab.Chats -> ChatsHome(onOpen, onGroup, onUser)
                         Tab.Games -> Box(Modifier.fillMaxSize().padding(bottom = dock)) { GamesTab() }
                         Tab.Profile -> ProfileScreen(onPage) { onTab(Tab.Settings) }
                         Tab.Settings -> Column(Modifier.fillMaxSize().padding(bottom = dock)) {
